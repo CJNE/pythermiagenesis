@@ -113,3 +113,36 @@ def test_a_dead_connection_still_stops_the_read():
     data = asyncio.run(pump(client).async_update(only_registers=WANTED))
     assert const.ATTR_INPUT_DELIVERED_HEAT_ENERGY not in data
     assert (331, 4) not in client.reads
+
+
+METER = [
+    const.ATTR_INPUT_ELECTRIC_METER_L1_CURRENT,
+    const.ATTR_INPUT_ELECTRIC_METER_L1_0_VOLTAGE,
+    const.ATTR_INPUT_ELECTRIC_METER_L1_L2_VOLTAGE,
+    const.ATTR_INPUT_ELECTRIC_METER_L1_POWER,
+    const.ATTR_INPUT_ELECTRIC_METER_KWH_TOTAL,
+]
+
+
+def test_electric_meter_registers_are_offered_on_mega():
+    """A Calibra with Thermia's optional meter is set up as mega (#28 upstream)."""
+    names = [
+        name
+        for name, meta in const.REGISTERS.items()
+        if name.startswith("input_electric_meter_")
+    ]
+    assert len(names) == 14
+    assert all(const.REGISTERS[name][const.MODEL_MEGA] for name in names)
+
+
+def test_electric_meter_kwh_total_is_low_word_first_and_tenths():
+    # 123456.7 kWh = 1234567 = 0x0012D687: low word 0xD687 at 83, high word 0x12 at 84.
+    raw = {69: 523, 72: 23045, 75: 3998, 78: 1150, 83: 0xD687, 84: 0x0012}
+    data = asyncio.run(pump(FakeClient(raw)).async_update(only_registers=METER))
+    assert data == {
+        const.ATTR_INPUT_ELECTRIC_METER_L1_CURRENT: 5.23,
+        const.ATTR_INPUT_ELECTRIC_METER_L1_0_VOLTAGE: 230.45,
+        const.ATTR_INPUT_ELECTRIC_METER_L1_L2_VOLTAGE: 399.8,
+        const.ATTR_INPUT_ELECTRIC_METER_L1_POWER: 1150,
+        const.ATTR_INPUT_ELECTRIC_METER_KWH_TOTAL: 123456.7,
+    }
