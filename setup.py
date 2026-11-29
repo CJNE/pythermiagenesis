@@ -1,10 +1,12 @@
 #!/usr/bin/env python
+"""Package metadata and setuptools configuration for pythermiagenesis."""
+
 from setuptools import setup
 
 
 setup(
     name="pythermiagenesis",
-    version="0.1.8",
+    version="0.1.9",
     author="Johan Isaksson",
     author_email="johan@generatorhallen.se",
     description="Python wrapper for getting data from Thermia Mega and Inverter heat pumps \
@@ -20,7 +22,7 @@ setup(
         "Programming Language :: Python",
         "Operating System :: OS Independent",
     ],
-    setup_requires=("pytest-runner"),
+    setup_requires=["pytest-runner"],
     tests_require=(
         "asynctest",
         "pytest-cov",
