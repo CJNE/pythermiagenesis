@@ -28,7 +28,7 @@ MODEL_INVERTER = 'inverter'
 REGISTER_RANGES = {
     MODEL_MEGA: {
         REG_COIL: [[3, 28],[28, 59]],
-        REG_DISCRETE_INPUT: [[0,3], [9, 83], [199, 247]],
+        REG_DISCRETE_INPUT: [[0,4], [9, 86], [199, 247]],
         REG_INPUT: [[0, 100], [100, 174]],
         REG_HOLDING: [[0, 115], [116,116], [199, 217], [239, 257], [299, 321]],
     },

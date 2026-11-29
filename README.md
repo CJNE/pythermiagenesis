@@ -64,6 +64,13 @@ a general empty-dictionary guard should account for a request containing only
 that disabled register. Continue handling actual read/write exceptions as failed
 operations, and do not automatically retry a failed write.
 
+### Mega default polls
+
+The Mega discrete-input block endpoints now include the documented alarm class E
+at address 4 and primary-unit/oil-boost statuses at addresses 84–86. Both full
+polls and targeted reads of these registers no longer fail during chunk
+construction. The gaps between blocks and the Inverter ranges are unchanged.
+
 ## Tests
 
 Use a separate development environment, not a running Home Assistant environment:

@@ -22,7 +22,12 @@ from pythermiagenesis.const import (
     ATTR_INPUT_SOFTWARE_VERSION_MINOR as MINOR,
     ATTR_INPUT_SOFTWARE_VERSION_MICRO as MICRO,
     KEY_ADDRESS,
+    KEY_DATATYPE,
+    KEY_REG_TYPE,
+    REGISTER_RANGES,
     REGISTERS,
+    TYPE_LONG,
+    TYPE_LONG_LE,
 )
 
 
@@ -314,9 +319,10 @@ def test_short_chunk_is_a_failed_read(pump, registers, method):
     pump._client.close.assert_called_once_with()
 
 
+@pytest.mark.parametrize("kind", ["inverter", "mega"])
 @pytest.mark.parametrize("enabled", [False, True])
-def test_default_inverter_poll_keeps_model_filtering(pump, enabled):
-    kind = "inverter"
+def test_default_poll_keeps_model_filtering(pump, kind, enabled):
+    pump._kind = kind
     pump._client.read_coils.side_effect = lambda address, length: [enabled] * length
     data = asyncio.run(pump.async_update())
     expected = {name for name, meta in REGISTERS.items() if meta[kind]}
@@ -328,6 +334,58 @@ def test_default_inverter_poll_keeps_model_filtering(pump, enabled):
         address, length = request.args
         if not enabled:
             assert not address <= REGISTERS[FIXED][KEY_ADDRESS] < address + length
+
+
+@pytest.mark.parametrize("kind", ["inverter", "mega"])
+def test_model_registers_fit_configured_ranges(kind):
+    for name, meta in REGISTERS.items():
+        if not meta[kind]:
+            continue
+        address = meta[KEY_ADDRESS]
+        width = 2 if meta[KEY_DATATYPE] in (TYPE_LONG, TYPE_LONG_LE) else 1
+        assert any(
+            start <= address and address + width - 1 <= end
+            for start, end in REGISTER_RANGES[kind][meta[KEY_REG_TYPE]]
+        ), (kind, name, address)
+
+
+@pytest.mark.parametrize("register,address", [
+    ("dinput_alarm_active_class_e", 4),
+    ("dinput_primary_unit_conflict_alarm", 84),
+    ("dinput_primary_unit_no_secondary_alarm", 85),
+    ("dinput_oil_boost_in_progress", 86),
+])
+def test_mega_digital_register_at_extended_boundary(pump, register, address):
+    pump._kind = "mega"
+    assert update(pump, [register]) == {register: False}
+    pump._client.read_discrete_inputs.assert_called_once_with(address, 1)
+    pump._client.read_coils.assert_not_called()
+    pump._client.read_input_registers.assert_not_called()
+    pump._client.read_holding_registers.assert_not_called()
+    pump._client.close.assert_called_once_with()
+
+
+def test_mega_digital_chunks_preserve_gaps(pump):
+    pump._kind = "mega"
+    # A large limit must not allow chunks to span the gaps between blocks.
+    pump.MAX_REGISTERS = 256
+    registers = [
+        "dinput_alarm_active_class_d",  # 3
+        "dinput_alarm_active_class_e",  # 4
+        "dinput_high_pressure_switch_alarm",  # 9
+        "dinput_genesis_secondary_unit_alarm",  # 83
+        "dinput_primary_unit_conflict_alarm",  # 84
+        "dinput_primary_unit_no_secondary_alarm",  # 85
+        "dinput_oil_boost_in_progress",  # 86
+        "dinput_compressor_control_signal",  # 199
+    ]
+    assert update(pump, list(reversed(registers))) == {
+        name: False for name in registers
+    }
+    assert pump._client.read_discrete_inputs.call_args_list == [
+        call(3, 2), call(9, 78), call(199, 1)
+    ]
+    pump._client.close.assert_called_once_with()
 
 
 def test_firmware_is_from_current_successful_snapshot(pump):
