@@ -1,0 +1,375 @@
+"""Regression tests using the real library and a mocked Modbus transport only."""
+
+import asyncio
+from unittest.mock import Mock, call
+
+import pytest
+
+from pythermiagenesis import (
+    ThermiaConnectionError,
+    ThermiaException,
+    ThermiaGenesis,
+    ThermiaReadError,
+    ThermiaWriteError,
+)
+from pythermiagenesis.const import (
+    ATTR_COIL_ENABLE_FIXED_SYSTEM_SUPPLY_SET_POINT as ENABLE,
+    ATTR_COIL_ENABLE_HEAT as HEAT,
+    ATTR_HOLDING_COMFORT_WHEEL_SETTING as COMFORT,
+    ATTR_HOLDING_FIXED_SYSTEM_SUPPLY_SET_POINT as FIXED,
+    ATTR_INPUT_ROOM_TEMPERATURE_SENSOR as ROOM,
+    ATTR_INPUT_SOFTWARE_VERSION_MAJOR as MAJOR,
+    ATTR_INPUT_SOFTWARE_VERSION_MINOR as MINOR,
+    ATTR_INPUT_SOFTWARE_VERSION_MICRO as MICRO,
+    KEY_ADDRESS,
+    REGISTERS,
+)
+
+
+@pytest.fixture
+def pump():
+    """No transport method in this suite can contact a real heat pump."""
+    thermia = ThermiaGenesis("192.0.2.1", delay=0)
+    transport = Mock()
+    transport.is_open.return_value = True
+    transport.open.return_value = True
+    transport.last_error.return_value = 1
+    transport.read_coils.side_effect = lambda address, length: [True] * length
+    transport.read_discrete_inputs.side_effect = lambda address, length: [False] * length
+    transport.read_input_registers.side_effect = lambda address, length: [0] * length
+    transport.read_holding_registers.side_effect = lambda address, length: [4500] * length
+    transport.write_single_coil.return_value = True
+    transport.write_single_register.return_value = True
+    thermia._client = transport
+    return thermia
+
+
+def update(pump, registers):
+    return asyncio.run(pump.async_update(only_registers=registers))
+
+
+@pytest.mark.parametrize("register,value,method", [
+    (HEAT, True, "write_single_coil"),
+    (COMFORT, 21.5, "write_single_register"),
+])
+@pytest.mark.parametrize("response", [False, None])
+def test_failed_write_is_not_success(pump, register, value, method, response):
+    writer = getattr(pump._client, method)
+    writer.return_value = response
+    with pytest.raises(ThermiaConnectionError) as raised:
+        asyncio.run(pump.async_set(register, value))
+    assert register in str(raised.value)
+    assert str(REGISTERS[register][KEY_ADDRESS]) in str(raised.value)
+    assert "write" in str(raised.value).lower()
+    assert isinstance(raised.value, ThermiaWriteError)
+    writer.assert_called_once()  # Never retry a possibly applied write.
+    pump._client.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("register,method", [
+    (HEAT, "write_single_coil"),
+    (COMFORT, "write_single_register"),
+])
+@pytest.mark.parametrize("error", [OSError("socket failed"), RuntimeError("transport failed")])
+def test_write_exception_keeps_cause(pump, register, method, error):
+    writer = getattr(pump._client, method)
+    writer.side_effect = error
+    with pytest.raises(ThermiaConnectionError) as raised:
+        asyncio.run(pump.async_set(register, 1))
+    assert raised.value.__cause__ is error
+    assert register in str(raised.value)
+    writer.assert_called_once()
+    pump._client.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("register,value,method,encoded", [
+    (HEAT, True, "write_single_coil", True),
+    (HEAT, False, "write_single_coil", False),
+    (COMFORT, 21.5, "write_single_register", 2150),
+    (COMFORT, -5.5, "write_single_register", 65536 - 550),
+])
+def test_successful_write_preserves_encoding(pump, register, value, method, encoded):
+    assert asyncio.run(pump.async_set(register, value)) is None
+    getattr(pump._client, method).assert_called_once_with(
+        REGISTERS[register][KEY_ADDRESS], encoded
+    )
+    assert not pump._client.read_coils.called
+    assert not pump._client.read_holding_registers.called
+    pump._client.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("last_error", [0, 1])
+@pytest.mark.parametrize("response", [None, [], [0]])
+def test_failed_later_chunk_does_not_publish_partial_snapshot(pump, response, last_error):
+    previous = {HEAT: False, ROOM: 20}
+    pump.data = previous
+    pump.firmware = "old"
+    pump._client.last_error.return_value = last_error
+    pump._client.read_input_registers.side_effect = None
+    pump._client.read_input_registers.return_value = response
+    with pytest.raises(ThermiaConnectionError) as raised:
+        update(pump, [HEAT, MAJOR, MINOR, MICRO, ROOM])
+    assert "input" in str(raised.value)
+    assert "length" in str(raised.value)
+    assert isinstance(raised.value, ThermiaReadError)
+    assert pump.data is previous
+    assert pump.firmware == "old"
+    pump._client.read_coils.assert_called_once()
+    pump._client.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("register,method", [
+    (HEAT, "read_coils"),
+    ("dinput_alarm_active_class_a", "read_discrete_inputs"),
+    (ROOM, "read_input_registers"),
+    (COMFORT, "read_holding_registers"),
+])
+@pytest.mark.parametrize("response", [None, []])
+def test_each_read_type_rejects_failed_response(pump, register, method, response):
+    reader = getattr(pump._client, method)
+    reader.side_effect = None
+    reader.return_value = response
+    with pytest.raises(ThermiaConnectionError):
+        update(pump, [register])
+    assert pump.data == {}
+    pump._client.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("register,method", [
+    (HEAT, "read_coils"),
+    ("dinput_alarm_active_class_a", "read_discrete_inputs"),
+    (ROOM, "read_input_registers"),
+    (COMFORT, "read_holding_registers"),
+])
+def test_read_exception_keeps_cause(pump, register, method):
+    error = OSError("socket failed")
+    getattr(pump._client, method).side_effect = error
+    with pytest.raises(ThermiaConnectionError) as raised:
+        update(pump, [register])
+    assert raised.value.__cause__ is error
+    assert register in str(raised.value)
+    pump._client.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("kind", ["inverter", "mega"])
+@pytest.mark.parametrize("cached", [None, False, True])
+@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize("include_enable", [False, True])
+def test_fixed_supply_uses_current_prerequisite(pump, kind, cached, enabled, include_enable):
+    pump._kind = kind
+    if cached is not None:
+        pump.data = {ENABLE: cached, FIXED: 99}
+    pump._client.read_coils.side_effect = lambda address, length: [enabled] * length
+    registers = [FIXED, ENABLE] if include_enable else [FIXED]
+    expected = {FIXED: 45.0} if enabled else {}
+    if include_enable:
+        expected[ENABLE] = enabled
+    assert update(pump, registers) == expected
+    assert pump.data == expected
+    pump._client.read_coils.assert_called_once_with(REGISTERS[ENABLE][KEY_ADDRESS], 1)
+    if enabled:
+        pump._client.read_holding_registers.assert_called_once_with(
+            REGISTERS[FIXED][KEY_ADDRESS], 1
+        )
+        coil_call = call.read_coils(REGISTERS[ENABLE][KEY_ADDRESS], 1)
+        holding_call = call.read_holding_registers(REGISTERS[FIXED][KEY_ADDRESS], 1)
+        assert pump._client.mock_calls.index(coil_call) < pump._client.mock_calls.index(holding_call)
+    else:
+        pump._client.read_holding_registers.assert_not_called()
+    pump._client.close.assert_called_once_with()
+
+
+def test_fixed_supply_transitions_and_filtering(pump):
+    pump._client.read_coils.side_effect = [[True], [False], [True]]
+    for enabled in (True, False, True):
+        expected = {COMFORT: 45.0}
+        if enabled:
+            expected[FIXED] = 45.0
+        assert update(pump, [FIXED, COMFORT]) == expected
+        assert pump.data == expected
+    assert pump._client.read_coils.call_count == 3
+    # Filtering must not leak the implicit prerequisite or stale setpoint.
+    assert ENABLE not in pump.data
+    pump._client.read_input_registers.assert_not_called()
+
+
+def test_failed_dependency_is_not_an_intentional_skip(pump):
+    previous = {ENABLE: True, FIXED: 45}
+    pump.data = previous
+    pump._client.read_coils.side_effect = None
+    pump._client.read_coils.return_value = None
+    with pytest.raises(ThermiaConnectionError):
+        update(pump, [FIXED])
+    assert pump.data is previous
+    pump._client.read_holding_registers.assert_not_called()
+    pump._client.close.assert_called_once_with()
+
+
+def test_unrelated_filter_does_not_read_prerequisite(pump):
+    assert update(pump, [COMFORT]) == {COMFORT: 45.0}
+    pump._client.read_coils.assert_not_called()
+
+
+@pytest.mark.parametrize("operation", ["read", "write"])
+@pytest.mark.parametrize("open_result", [False, OSError("connect failed")])
+def test_connection_failure_always_closes(pump, operation, open_result):
+    pump._client.is_open.return_value = False
+    if isinstance(open_result, Exception):
+        pump._client.open.side_effect = open_result
+    else:
+        pump._client.open.return_value = open_result
+    with pytest.raises(ThermiaConnectionError) as raised:
+        if operation == "read":
+            update(pump, [HEAT])
+        else:
+            asyncio.run(pump.async_set(HEAT, True))
+    assert "192.0.2.1:502" in str(raised.value)
+    if isinstance(open_result, Exception):
+        assert raised.value.__cause__ is open_result
+    pump._client.close.assert_called_once_with()
+    pump._client.read_coils.assert_not_called()
+    pump._client.write_single_coil.assert_not_called()
+
+
+@pytest.mark.parametrize("operation", ["read", "write"])
+def test_cancelled_operation_closes(pump, monkeypatch, operation):
+    async def cancel(delay):
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr("pythermiagenesis.asyncio.sleep", cancel)
+    with pytest.raises(asyncio.CancelledError):
+        if operation == "read":
+            update(pump, [HEAT])
+        else:
+            asyncio.run(pump.async_set(HEAT, True))
+    pump._client.close.assert_called_once_with()
+
+
+def test_cleanup_failure_does_not_mask_operation_error(pump):
+    error = OSError("write failed")
+    pump._client.write_single_coil.side_effect = error
+    pump._client.close.side_effect = OSError("close failed")
+    with pytest.raises(ThermiaConnectionError) as raised:
+        asyncio.run(pump.async_set(HEAT, True))
+    assert raised.value.__cause__ is error
+    assert HEAT in str(raised.value)
+
+
+def test_public_close_can_be_called_repeatedly(pump):
+    pump.close()
+    pump.close()
+    assert pump._client.close.call_count == 2
+
+
+def test_exception_message_survives_string_conversion():
+    error = ThermiaException("useful message")
+    assert str(error) == error.message == "useful message"
+    assert error.args == ("useful message",)
+    assert error.code == "useful message"
+
+
+def test_successful_update_closes_and_publishes(pump):
+    assert update(pump, [HEAT, ROOM]) == {HEAT: True, ROOM: 0.0}
+    assert pump.available
+    pump._client.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("register,words,expected", [
+    ("input_compressor_operating_hours", [1, 2], 65538),
+    ("input_electric_meter_kwh_total", [2, 1], 6553.8),
+])
+def test_two_word_reads_preserve_decoding(pump, register, words, expected):
+    pump._client.read_input_registers.side_effect = None
+    pump._client.read_input_registers.return_value = words
+    assert update(pump, [register]) == {register: expected}
+    pump._client.read_input_registers.assert_called_once_with(
+        REGISTERS[register][KEY_ADDRESS], 2
+    )
+
+
+@pytest.mark.parametrize("register", [
+    "input_compressor_operating_hours", "input_electric_meter_kwh_total",
+])
+def test_missing_second_word_is_a_failed_read(pump, register):
+    pump._client.read_input_registers.side_effect = None
+    pump._client.read_input_registers.return_value = [1]
+    with pytest.raises(ThermiaReadError, match="length 2"):
+        update(pump, [register])
+    assert pump.data == {}
+    pump._client.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("registers,method", [
+    ([HEAT, "coil_enable_tap_water"], "read_coils"),
+    (["dinput_alarm_active_class_a", "dinput_alarm_active_class_b"], "read_discrete_inputs"),
+    ([COMFORT, "holding_set_point_heat_curve_y_1"], "read_holding_registers"),
+])
+def test_short_chunk_is_a_failed_read(pump, registers, method):
+    reader = getattr(pump._client, method)
+    reader.side_effect = None
+    reader.return_value = [0]
+    with pytest.raises(ThermiaReadError):
+        update(pump, registers)
+    assert pump.data == {}
+    pump._client.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_default_inverter_poll_keeps_model_filtering(pump, enabled):
+    kind = "inverter"
+    pump._client.read_coils.side_effect = lambda address, length: [enabled] * length
+    data = asyncio.run(pump.async_update())
+    expected = {name for name, meta in REGISTERS.items() if meta[kind]}
+    if not enabled:
+        expected.discard(FIXED)
+    assert data.keys() == expected
+    pump._client.close.assert_called_once_with()
+    for request in pump._client.read_holding_registers.call_args_list:
+        address, length = request.args
+        if not enabled:
+            assert not address <= REGISTERS[FIXED][KEY_ADDRESS] < address + length
+
+
+def test_firmware_is_from_current_successful_snapshot(pump):
+    pump.data = {MAJOR: 0, MINOR: 0, MICRO: 0}
+    pump._client.read_input_registers.side_effect = None
+    pump._client.read_input_registers.return_value = [1, 2, 3]
+    assert update(pump, [MAJOR, MINOR, MICRO]) == {MAJOR: 1, MINOR: 2, MICRO: 3}
+    assert pump.firmware == "1.2.3"
+    update(pump, [HEAT])
+    assert pump.firmware == "1.2.3"  # Partial selection is not a firmware update.
+
+
+@pytest.mark.parametrize("operation", ["read", "write"])
+def test_successful_connection_open(pump, operation):
+    pump._client.is_open.return_value = False
+    if operation == "read":
+        assert update(pump, [HEAT]) == {HEAT: True}
+    else:
+        asyncio.run(pump.async_set(HEAT, True))
+    pump._client.open.assert_called_once_with()
+    pump._client.close.assert_called_once_with()
+
+
+def test_cannot_write_read_only_register(pump):
+    with pytest.raises(ValueError, match=ROOM):
+        asyncio.run(pump.async_set(ROOM, 20))
+    pump._client.write_single_coil.assert_not_called()
+    pump._client.write_single_register.assert_not_called()
+    pump._client.close.assert_called_once_with()
+
+
+def test_numeric_exception_code_keeps_legacy_message_args():
+    error = ThermiaException(42, "useful message")
+    assert error.code == 42
+    assert error.args == ("useful message",)
+    assert str(error) == "useful message"
+
+
+def test_empty_filter_does_not_read_any_register(pump):
+    pump.data = {HEAT: True}
+    assert update(pump, []) == {}
+    assert pump.data == {}
+    pump._client.read_coils.assert_not_called()
+    pump._client.read_input_registers.assert_not_called()
+    pump._client.close.assert_called_once_with()

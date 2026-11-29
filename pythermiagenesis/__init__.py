@@ -6,7 +6,7 @@ import logging
 
 import datetime
 import asyncio
-import traceback
+from contextlib import contextmanager
 
 from time import sleep
 
@@ -26,6 +26,8 @@ _LOGGER = logging.getLogger(__name__)
 class ThermiaException(Exception):
     def __init__(self, code=None, *args, **kwargs):
         self.message = ""
+        if isinstance(code, str):
+            args = (code,) + args
         super().__init__(*args, **kwargs)
         if code is not None:
             self.code = code
@@ -36,6 +38,14 @@ class ThermiaException(Exception):
 
 class ThermiaConnectionError(ThermiaException):
     pass
+
+
+class ThermiaReadError(ThermiaConnectionError):
+    """A Modbus read failed; no new snapshot was published."""
+
+
+class ThermiaWriteError(ThermiaConnectionError):
+    """A Modbus write was not acknowledged; its outcome may be uncertain."""
 
 
 def num_to_bin(value):
@@ -63,68 +73,70 @@ class ThermiaGenesis:  # pylint:disable=too-many-instance-attributes
         self._delay = delay
         self.MAX_REGISTERS = max_registers
 
-    async def async_set(self, register, value):  # pylint:disable=too-many-branches
-        """Write data to heat pump."""
-        ret_value = await self._set_data(register, value)
+    def close(self):
+        """Close the Modbus socket. Safe to call again after an operation."""
         self._client.close()
 
-    async def async_update(
-        self, register_types=REG_TYPES, only_registers=None
-    ):  # pylint:disable=too-many-branches
-        """Update data from heat pump."""
-        if not self._client.is_open():
-            _LOGGER.info(
-                "Attempting to open a Modbus TCP connection to %s:%s",
-                self._host,
-                self._port,
-            )
-            if not self._client.open():
-                raise ThermiaConnectionError(
-                    f"Failed to connect to {self._host}:{self._port}"
+    @contextmanager
+    def _connection(self):
+        """Close on every exit, without masking an operation's exception."""
+        try:
+            if not self._client.is_open():
+                _LOGGER.info(
+                    "Attempting to open a Modbus TCP connection to %s:%s",
+                    self._host,
+                    self._port,
                 )
-        use_registers = []
-        if only_registers != None:
-            # Make sure to sort registers by type and address
+                message = f"Failed to connect to {self._host}:{self._port}"
+                try:
+                    connected = self._client.open()
+                except Exception as err:
+                    raise ThermiaConnectionError(message) from err
+                if not connected:
+                    raise ThermiaConnectionError(message)
+            yield
+        except BaseException:
+            # Includes cancellation, even on Python versions where it does not
+            # inherit from Exception. Keep the original error and its cause.
+            try:
+                self.close()
+            except Exception:
+                _LOGGER.warning("Failed to close Modbus socket", exc_info=True)
+            raise
+        else:
+            self.close()
+
+    async def async_set(self, register, value):
+        """Write once; raise ThermiaWriteError if not acknowledged."""
+        with self._connection():
+            await self._set_data(register, value)
+
+    async def async_update(self, register_types=REG_TYPES, only_registers=None):
+        """Publish a complete poll, or raise and keep the previous snapshot."""
+        with self._connection():
+            if only_registers is not None:
+                use_registers = only_registers
+            else:
+                use_registers = [
+                    name for name, meta in REGISTERS.items() if meta[self._kind]
+                ]
+            # Keep chunks ordered by register type and address.
             use_registers = sorted(
-                only_registers,
-                key=(
-                    lambda x: f"{REGISTERS[x][KEY_REG_TYPE]}-{REGISTERS[x][KEY_ADDRESS]:03}"
+                use_registers,
+                key=lambda name: (
+                    REGISTERS[name][KEY_REG_TYPE], REGISTERS[name][KEY_ADDRESS]
                 ),
             )
-        else:
-            use_registers = dict(
-                filter(lambda x: x[1][self._kind], REGISTERS.items())
-            ).keys()
+            data = await self._get_data(use_registers)
 
-        raw_data = await self._get_data(use_registers)
-        self._client.close()
-
-        if not raw_data:
-            self.data = {}
-            return {}
-
-        # _LOGGER.debug("RAW data: %s", raw_data)
-        data = {}
-        try:
-            for i, (name, val) in enumerate(raw_data.items()):
-                data[name] = val
-
-            self.firmware = f"{self.data[ATTR_INPUT_SOFTWARE_VERSION_MAJOR]}.{self.data[ATTR_INPUT_SOFTWARE_VERSION_MINOR]}.{self.data[ATTR_INPUT_SOFTWARE_VERSION_MICRO]}"
-
-            _LOGGER.debug("------------- REGISTERS ----------------------")
-            for i, (name, val) in enumerate(self.data.items()):
-                _LOGGER.debug(f"{REGISTERS[name][KEY_ADDRESS]}\t{val}\t{name}")
-
-        except AttributeError as err:
-            _LOGGER.debug("Incomplete data from modbus.")
-            _LOGGER.debug(err)
-        except KeyError as err:
-            _LOGGER.debug("Incomplete data from modbus.")
-            _LOGGER.debug(err)
-        except TypeError as err:
-            _LOGGER.debug("Incomplete data from modbus.")
-            _LOGGER.debug(err)
         self.data = data
+        version_registers = (
+            ATTR_INPUT_SOFTWARE_VERSION_MAJOR,
+            ATTR_INPUT_SOFTWARE_VERSION_MINOR,
+            ATTR_INPUT_SOFTWARE_VERSION_MICRO,
+        )
+        if all(name in data for name in version_registers):
+            self.firmware = ".".join(str(data[name]) for name in version_registers)
         return data
 
     @property
@@ -138,42 +150,52 @@ class ThermiaGenesis:  # pylint:disable=too-many-instance-attributes
         address = meta[KEY_ADDRESS]
         scale = meta[KEY_SCALE]
 
-        if not self._client.is_open():
-            _LOGGER.info(
-                "Attempting to open a Modbus TCP connection to %s:%s",
-                self._host,
-                self._port,
-            )
-            if not self._client.open():
-                raise ThermiaConnectionError(
-                    f"Failed to connect to {self._host}:{self._port}"
-                )
+        if regtype == REG_COIL:
+            write = self._client.write_single_coil
+            converted_value = value
+        elif regtype == REG_HOLDING:
+            write = self._client.write_single_register
+            converted_value = int(value * scale)
+            if meta[KEY_DATATYPE] == TYPE_INT:
+                converted_value = num_to_bin(converted_value)
+        else:
+            raise ValueError(f"Register {register} cannot be changed")
 
         await asyncio.sleep(self._delay)
+        _LOGGER.debug(
+            "Set %s register %s at %s value %s (%s)",
+            regtype, register, address, converted_value, value,
+        )
+        message = f"Failed to write {regtype} register {register} at address {address}"
         try:
-            if regtype == REG_COIL:
-                _LOGGER.debug(
-                    f"Set {regtype} register at {address} value {value} ({value})"
-                )
-                self._client.write_single_coil(address, value)
-            elif regtype == REG_HOLDING:
-                converted_value = int(value * scale)
-                if meta[KEY_DATATYPE] == TYPE_INT:
-                    converted_value = num_to_bin(converted_value)
-                _LOGGER.debug(
-                    f"Set {regtype} register at {address} value {converted_value} ({value}) {scale}"
-                )
-                self._client.write_single_register(address, converted_value)
-            else:
-                raise "This register can not be changed"
-        except Exception as e:
-            _LOGGER.error(f"exception: {e}")
-            print(traceback.format_exc())
+            acknowledged = write(address, converted_value)
+        except Exception as err:
+            raise ThermiaWriteError(message) from err
+        if not acknowledged:
+            raise ThermiaWriteError(
+                f"{message} (Modbus error {self._client.last_error()})"
+            )
         return value
 
     async def _get_data(self, registers):
-        """Retreive data from heat pump."""
+        """Retrieve requested registers, resolving conditional reads first."""
         raw_data = {}
+        if ATTR_HOLDING_FIXED_SYSTEM_SUPPLY_SET_POINT in registers:
+            enable = ATTR_COIL_ENABLE_FIXED_SYSTEM_SUPPLY_SET_POINT
+            # Resolve the prerequisite before building the remaining chunks,
+            # never from cache. Only return its value if it was requested.
+            prerequisite = await self._get_data([enable])
+            if enable in registers:
+                raw_data.update(prerequisite)
+            registers = [
+                name for name in registers
+                if name != enable and (
+                    name != ATTR_HOLDING_FIXED_SYSTEM_SUPPLY_SET_POINT
+                    or prerequisite[enable]
+                )
+            ]
+            # A disabled setpoint is deliberately absent, not a read failure.
+
         # Split into requests that reads up to self.MAX_REGISTERS within REGISTER_RANGES (register blocks) for the requested registers
         first_chunk_address = 0
         current_type = None
@@ -181,23 +203,6 @@ class ThermiaGenesis:  # pylint:disable=too-many-instance-attributes
         chunk = None
         for name in registers:
             meta = REGISTERS[name]
-
-            if name == ATTR_HOLDING_FIXED_SYSTEM_SUPPLY_SET_POINT:
-                # This will give an errror unless coil 42 is True, so skip if we don't know this or if it's false
-                enableAttr = ATTR_COIL_ENABLE_FIXED_SYSTEM_SUPPLY_SET_POINT
-                if enableAttr not in raw_data and enableAttr not in self.data:
-                    _LOGGER.debug(
-                        f"Will not read {name} since we don't know if {ATTR_COIL_ENABLE_FIXED_SYSTEM_SUPPLY_SET_POINT} is set, include this register in the request to read this"
-                    )
-                    continue
-                if (
-                    not raw_data.get(ATTR_COIL_ENABLE_FIXED_SYSTEM_SUPPLY_SET_POINT,False)
-                    and not self.data.get(ATTR_COIL_ENABLE_FIXED_SYSTEM_SUPPLY_SET_POINT,False)
-                ):
-                    _LOGGER.debug(
-                        f"Will not read {name} since {ATTR_COIL_ENABLE_FIXED_SYSTEM_SUPPLY_SET_POINT} is False which disables this register"
-                    )
-                    continue
 
             reg_address = meta[KEY_ADDRESS]
             if (
@@ -247,103 +252,72 @@ class ThermiaGenesis:  # pylint:disable=too-many-instance-attributes
             f"Will make {len(chunks)} requests to read {len(registers)} registers"
         )
 
-        try:
-            for chunk in chunks:
-                await asyncio.sleep(self._delay)
-                start_address = chunk["start"]
-                length = chunk["end"] - chunk["start"] + 1
-                regtype = chunk[KEY_REG_TYPE]
-                _LOGGER.debug(f"Reading {regtype} {start_address} length {length}")
-                read_data = None
-                if regtype == REG_COIL:
-                    read_data = self._client.read_coils(start_address, length)
-                elif regtype == REG_DISCRETE_INPUT:
-                    read_data = self._client.read_discrete_inputs(start_address, length)
-                elif regtype == REG_INPUT:
-                    read_data = self._client.read_input_registers(start_address, length)
-                elif regtype == REG_HOLDING:
-                    read_data = self._client.read_holding_registers(
-                        start_address, length
-                    )
-                if read_data:
-                    for i, (name, address) in enumerate(chunk["slots"].items()):
-                        info = REGISTERS[name]
-                        datatype = info[KEY_DATATYPE]
-                        scale = info[KEY_SCALE]
-                        val = read_data[address]
-                        if datatype == TYPE_LONG:
-                            regs = read_data[address : (address + 2)]
-                            val = word_list_to_long(regs)[0]
-                        elif datatype == TYPE_LONG_LE:
-                            regs = read_data[address : (address + 2)]
-                            val = word_list_to_long(regs, False)[0]
-                        elif datatype == TYPE_INT:
-                            if val == 32767:
-                                val = 0
-                            if val > 32767:
-                                val = val - 65536
-                        elif datatype == TYPE_STATUS:
-                            status_str = "OFF"
-                            if val == 1:
-                                status_str = "Manual Operation"
-                            elif val == 2:
-                                status_str = "Defrost"
-                            elif val == 3:
-                                status_str = "Hot water"
-                            elif val == 4:
-                                status_str = "Heat"
-                            elif val == 5:
-                                status_str = "Cool"
-                            elif val == 6:
-                                status_str = "Pool"
-                            elif val == 7:
-                                status_str = "Anti legionella"
-                            elif val == 98:
-                                status_str = "Standby"
-                            elif val == 99:
-                                status_str = "No demand"
-                            val = status_str
+        for chunk in chunks:
+            await asyncio.sleep(self._delay)
+            start_address = chunk["start"]
+            length = chunk["end"] - chunk["start"] + 1
+            regtype = chunk[KEY_REG_TYPE]
+            readers = {
+                REG_COIL: self._client.read_coils,
+                REG_DISCRETE_INPUT: self._client.read_discrete_inputs,
+                REG_INPUT: self._client.read_input_registers,
+                REG_HOLDING: self._client.read_holding_registers,
+            }
+            message = (
+                f"Failed to read {regtype} at address {start_address} length {length}"
+                f" ({', '.join(chunk['slots'])})"
+            )
+            _LOGGER.debug("Reading %s %s length %s", regtype, start_address, length)
+            try:
+                read_data = readers[regtype](start_address, length)
+            except Exception as err:
+                raise ThermiaReadError(message) from err
+            # pyModbusTCP returns a list with the requested number of values,
+            # or None on failure. Never decode or publish an incomplete chunk.
+            if read_data is None or len(read_data) < length:
+                raise ThermiaReadError(
+                    f"{message} (Modbus error {self._client.last_error()})"
+                )
+            for i, (name, address) in enumerate(chunk["slots"].items()):
+                info = REGISTERS[name]
+                datatype = info[KEY_DATATYPE]
+                scale = info[KEY_SCALE]
+                val = read_data[address]
+                if datatype == TYPE_LONG:
+                    regs = read_data[address : (address + 2)]
+                    val = word_list_to_long(regs)[0]
+                elif datatype == TYPE_LONG_LE:
+                    regs = read_data[address : (address + 2)]
+                    val = word_list_to_long(regs, False)[0]
+                elif datatype == TYPE_INT:
+                    if val == 32767:
+                        val = 0
+                    if val > 32767:
+                        val = val - 65536
+                elif datatype == TYPE_STATUS:
+                    status_str = "OFF"
+                    if val == 1:
+                        status_str = "Manual Operation"
+                    elif val == 2:
+                        status_str = "Defrost"
+                    elif val == 3:
+                        status_str = "Hot water"
+                    elif val == 4:
+                        status_str = "Heat"
+                    elif val == 5:
+                        status_str = "Cool"
+                    elif val == 6:
+                        status_str = "Pool"
+                    elif val == 7:
+                        status_str = "Anti legionella"
+                    elif val == 98:
+                        status_str = "Standby"
+                    elif val == 99:
+                        status_str = "No demand"
+                    val = status_str
 
-                        if scale != 1:
-                            val = val / scale
-                        raw_data[name] = val
-                else:
-                    if self._client.last_error() > 0:
-                        _LOGGER.error(f"error {self._client.last_error()}")
-                    raise Exception(
-                        f"Failed to read {regtype} {start_address} length {length}",
-                        self._client.last_error(),
-                    )
-            # for regtype in register_types:
-            #    last_chunk_address = 0
-            #    values = []
-            #    for chunk in REGISTER_RANGES[self._kind][regtype]:
-            #        await asyncio.sleep(self._delay)
-            #        start_address = chunk[0]
-            #        length = chunk[1] - start_address
-            #        #Insert 0 if there is a gap
-            #        values.extend([0] * (start_address - last_chunk_address))
-            #        _LOGGER.debug(f"Reading {regtype} {start_address} length {length}")
-            #        read_data = None
-            #        if(regtype == REG_COIL):
-            #            read_data = self._client.read_coils(start_address, length)
-            #        elif(regtype == REG_DISCRETE_INPUT):
-            #            read_data = self._client.read_discrete_inputs(start_address, length)
-            #        elif(regtype == REG_INPUT):
-            #            read_data = self._client.read_input_registers(start_address, length)
-            #        elif(regtype == REG_HOLDING):
-            #            read_data = self._client.read_holding_registers(start_address, length)
-            #        if read_data:
-            #            values.extend(read_data)
-            #        else:
-            #            if self._client.last_error() > 0:
-            #                print(f'error {self._client.last_error()}')
-            #                _LOGGER.error(f'error {self._client.last_error()}')
-            #            raise Exception(f"Failed to read {regtype} {start_address} length {length}", self._client.last_error())
-            #        last_chunk_address = chunk[1]
-            #    raw_data[regtype] = values
-        except Exception as e:
-            _LOGGER.error(f"exception: {e}")
-            print(traceback.format_exc())
+                if scale != 1:
+                    val = val / scale
+                raw_data[name] = val
 
         return raw_data
