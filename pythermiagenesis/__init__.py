@@ -310,6 +310,8 @@ class ThermiaGenesis:  # pylint:disable=too-many-instance-attributes
                         status_str = "Pool"
                     elif val == 7:
                         status_str = "Anti legionella"
+                    elif val == 8:
+                        status_str = "Passive Cooling"
                     elif val == 98:
                         status_str = "Standby"
                     elif val == 99:
