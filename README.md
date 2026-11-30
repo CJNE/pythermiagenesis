@@ -5,6 +5,15 @@ A python library for Thermia Diplomat Inverter/Mega heatpumps.
 This library communicates with the device using Modbus TCP.
 Set BMC to Modbus TCP on your heat pump to enable communication through this library.
 
+## Pool temperature scaling (0.1.11)
+
+Pool supply and return line temperatures (input-register addresses 119 and 120)
+now use the documented scale of 100 for both Mega and Diplomat Inverter models.
+For example, raw `1836` is returned as `18.36` °C, not `1836` °C. Signed decoding
+is unchanged and runs before scaling. Register names and the async API are
+unchanged; callers should use the corrected Celsius values without additional
+scaling. This does not change pool setpoint writes or other temperature scales.
+
 ## Operation and failure behavior (0.1.10)
 
 The public `await thermia.async_update(...)` and
