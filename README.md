@@ -93,6 +93,11 @@ python3 -m venv /tmp/pythermiagenesis-dev
 The regression suite uses the real library with a mocked Modbus transport. It
 does not connect to or write to a physical heat pump.
 
+## Releases
+
+See the [maintainer release process](.github/RELEASING.md) for automatic
+version-driven publishing, prerelease tags and recovery from failed uploads.
+
 ## documentation
 
 Thermia Modbus TCP documentation: <https://www.tcmadmin.thermia.se/docroot/dokumentbank/Modbus%20protocol%20for%20Genesis%20platform%2010.pdf>
