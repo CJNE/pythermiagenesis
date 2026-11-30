@@ -424,6 +424,40 @@ def test_numeric_exception_code_keeps_legacy_message_args():
     assert str(error) == "useful message"
 
 
+@pytest.mark.parametrize("kind", ["inverter", "mega"])
+@pytest.mark.parametrize("register,address", [
+    ("input_pool_supply_line_temperature", 119),
+    ("input_pool_return_line_temperature", 120),
+])
+@pytest.mark.parametrize("raw,expected", [
+    (1836, 18.36), (0, 0.0), (65536 - 1836, -18.36),
+])
+def test_pool_temperature_scaling(pump, kind, register, address, raw, expected):
+    """Pool temperatures use signed hundredths of Celsius on both models."""
+    pump._kind = kind
+    pump._client.read_input_registers.side_effect = None
+    pump._client.read_input_registers.return_value = [raw]
+    assert update(pump, [register]) == {register: expected}
+    assert pump.data == {register: expected}
+    pump._client.read_input_registers.assert_called_once_with(address, 1)
+    pump._client.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("kind", ["inverter", "mega"])
+def test_pool_temperature_scaling_in_shared_chunk(pump, kind):
+    pump._kind = kind
+    pump._client.read_input_registers.side_effect = None
+    pump._client.read_input_registers.return_value = [1836, 1725, 215]
+    expected = {
+        "input_pool_supply_line_temperature": 18.36,
+        "input_pool_return_line_temperature": 17.25,
+        ROOM: 21.5,
+    }
+    assert update(pump, list(expected)) == expected
+    pump._client.read_input_registers.assert_called_once_with(119, 3)
+    pump._client.close.assert_called_once_with()
+
+
 def test_empty_filter_does_not_read_any_register(pump):
     pump.data = {HEAT: True}
     assert update(pump, []) == {}
