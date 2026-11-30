@@ -279,6 +279,45 @@ def test_successful_update_closes_and_publishes(pump):
     pump._client.close.assert_called_once_with()
 
 
+@pytest.mark.parametrize("kind", ["inverter", "mega"])
+@pytest.mark.parametrize("register", [
+    "input_first_prioritised_demand",
+    "input_second_prioritised_demand",
+    "input_third_prioritised_demand",
+    "input_queued_demand_first_priority",
+    "input_queued_demand_second_priority",
+    "input_queued_demand_third_priority",
+    "input_queued_demand_fourth_priority",
+    "input_queued_demand_fifth_priority",
+])
+@pytest.mark.parametrize("raw,expected", [
+    (0, "OFF"),
+    (1, "Manual Operation"),
+    (2, "Defrost"),
+    (3, "Hot water"),
+    (4, "Heat"),
+    (5, "Cool"),
+    (6, "Pool"),
+    (7, "Anti legionella"),
+    (8, "Passive Cooling"),
+    (98, "Standby"),
+    (99, "No demand"),
+    (100, "OFF"),
+    (42, "OFF"),
+    (65535, "OFF"),
+])
+def test_demand_status_decoding(pump, kind, register, raw, expected):
+    pump._kind = kind
+    pump._client.read_input_registers.side_effect = None
+    pump._client.read_input_registers.return_value = [raw]
+    assert update(pump, [register]) == {register: expected}
+    assert pump.data == {register: expected}
+    pump._client.read_input_registers.assert_called_once_with(
+        REGISTERS[register][KEY_ADDRESS], 1
+    )
+    pump._client.close.assert_called_once_with()
+
+
 @pytest.mark.parametrize("register,words,expected", [
     ("input_compressor_operating_hours", [1, 2], 65538),
     ("input_electric_meter_kwh_total", [2, 1], 6553.8),
