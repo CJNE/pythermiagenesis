@@ -102,6 +102,17 @@ version-driven publishing, prerelease tags and recovery from failed uploads.
 
 Thermia Modbus TCP documentation: <https://www.tcmadmin.thermia.se/docroot/dokumentbank/Modbus%20protocol%20for%20Genesis%20platform%2010.pdf>
 
-## notes
+## Request batching
 
-1. Be aware that some registers such for example "Compressor operating hours" will require a 32 bit read from two registers if the value is larger than 65535. This library does not handle this automatically, you will have to do this manually. This is explained in the manufacturer documentation.
+`max_registers` controls how many Modbus addresses a request may span (default
+`16`). Both words of a 32-bit value count toward this limit. If a value would
+extend a batch past the limit or its configured readable block, it starts a new
+request instead. Both words must fit within one configured block.
+
+`max_registers=1` retains individual logical-value reads: a 32-bit value still
+uses one **two-word request**, not two separate reads. Operating-hour counters
+and the total-energy counter are combined automatically, including their word
+order and scaling. Other values are read individually with this setting.
+
+Batching may still include unused addresses within a configured block. The
+configured limit is not a guarantee that every firmware supports that batch size.
