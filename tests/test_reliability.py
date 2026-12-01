@@ -89,6 +89,7 @@ def test_write_exception_keeps_cause(pump, register, method, error):
     pump._client.close.assert_called_once_with()
 
 
+@pytest.mark.parametrize("kind", ["inverter", "mega"])
 @pytest.mark.parametrize("register,value,method,encoded", [
     (HEAT, True, "write_single_coil", True),
     (HEAT, False, "write_single_coil", False),
@@ -108,8 +109,26 @@ def test_write_exception_keeps_cause(pump, register, method, error):
     (COMFORT, True, "write_single_register", 100),
     ("holding_operational_mode", -32768, "write_single_register", 32768),
     ("holding_operational_mode", 32767, "write_single_register", 32767),
+    (COMFORT, 327.669, "write_single_register", 32767),
+    (COMFORT, -327.679, "write_single_register", 32768),
+    (COMFORT, 20.15, "write_single_register", 2015),
+    (COMFORT, -20.15, "write_single_register", 65536 - 2015),
+    (COMFORT, 19.99, "write_single_register", 1999),
+    (COMFORT, -19.99, "write_single_register", 65536 - 1999),
+    (COMFORT, 1.005, "write_single_register", 100),
+    (COMFORT, 1.015, "write_single_register", 102),
+    (COMFORT, -1.005, "write_single_register", 65536 - 100),
+    (COMFORT, -1.015, "write_single_register", 65536 - 102),
+    (COMFORT, 20.154, "write_single_register", 2015),
+    (COMFORT, 20.156, "write_single_register", 2016),
+    (COMFORT, 0, "write_single_register", 0),
+    ("holding_set_point_pool_hysteresis", 2.45, "write_single_register", 24),
+    ("holding_set_point_pool_hysteresis", 2.55, "write_single_register", 26),
+    ("holding_operational_mode", 2.5, "write_single_register", 2),
+    ("holding_operational_mode", 3.5, "write_single_register", 4),
 ])
-def test_successful_write_preserves_encoding(pump, register, value, method, encoded):
+def test_successful_write_preserves_encoding(pump, kind, register, value, method, encoded):
+    pump._kind = kind
     assert asyncio.run(pump.async_set(register, value)) is None
     getattr(pump._client, method).assert_called_once_with(
         REGISTERS[register][KEY_ADDRESS], encoded
@@ -144,6 +163,8 @@ def test_successful_write_preserves_encoding(pump, register, value, method, enco
     (COMFORT, Decimal("1e1000000"), ValueError),
     (COMFORT, -327.69, ValueError),
     (COMFORT, 327.68, ValueError),
+    (COMFORT, 327.671, ValueError),
+    (COMFORT, -327.681, ValueError),
     (COMFORT, 655.36, ValueError),
     (COMFORT, -(10 ** 400), ValueError),
     ("holding_operational_mode", -32769, ValueError),
@@ -156,7 +177,10 @@ def test_invalid_write_values_do_not_touch_transport(pump, register, value, erro
     assert pump._client.mock_calls == []
 
 
-@pytest.mark.parametrize("value,expected", [(0, 0), (65535, 65535), (-1, None), (65536, None)])
+@pytest.mark.parametrize("value,expected", [
+    (0, 0), (65535, 65535), (-1, None), (65536, None),
+    (65534.6, 65535), (65535.1, None), (-0.1, None),
+])
 def test_unsigned_write_word_bounds(pump, monkeypatch, value, expected):
     meta = dict(REGISTERS[COMFORT], datatype="uint", scale=1)
     monkeypatch.setitem(REGISTERS, COMFORT, meta)
