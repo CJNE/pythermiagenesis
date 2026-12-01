@@ -1,6 +1,8 @@
 """Regression tests using the real library and a mocked Modbus transport only."""
 
 import asyncio
+from decimal import Decimal
+from fractions import Fraction
 from unittest.mock import Mock, call
 
 import pytest
@@ -90,8 +92,22 @@ def test_write_exception_keeps_cause(pump, register, method, error):
 @pytest.mark.parametrize("register,value,method,encoded", [
     (HEAT, True, "write_single_coil", True),
     (HEAT, False, "write_single_coil", False),
+    (HEAT, 0, "write_single_coil", False),
+    (HEAT, 1, "write_single_coil", True),
+    (HEAT, 0.0, "write_single_coil", False),
+    (HEAT, 1.0, "write_single_coil", True),
+    (HEAT, Decimal("0"), "write_single_coil", False),
+    (HEAT, Fraction(1, 1), "write_single_coil", True),
     (COMFORT, 21.5, "write_single_register", 2150),
     (COMFORT, -5.5, "write_single_register", 65536 - 550),
+    (COMFORT, -327.68, "write_single_register", 32768),
+    (COMFORT, 327.67, "write_single_register", 32767),
+    (COMFORT, -0.01, "write_single_register", 65535),
+    (COMFORT, Decimal("20.15"), "write_single_register", 2015),
+    (COMFORT, Fraction(1, 2), "write_single_register", 50),
+    (COMFORT, True, "write_single_register", 100),
+    ("holding_operational_mode", -32768, "write_single_register", 32768),
+    ("holding_operational_mode", 32767, "write_single_register", 32767),
 ])
 def test_successful_write_preserves_encoding(pump, register, value, method, encoded):
     assert asyncio.run(pump.async_set(register, value)) is None
@@ -101,6 +117,56 @@ def test_successful_write_preserves_encoding(pump, register, value, method, enco
     assert not pump._client.read_coils.called
     assert not pump._client.read_holding_registers.called
     pump._client.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("register,value,error", [
+    (HEAT, "false", TypeError),
+    (HEAT, "0", TypeError),
+    (HEAT, None, TypeError),
+    (HEAT, [], TypeError),
+    (HEAT, 2, ValueError),
+    (HEAT, -1, ValueError),
+    (HEAT, 0.5, ValueError),
+    (HEAT, float("nan"), ValueError),
+    (HEAT, float("inf"), ValueError),
+    (HEAT, Decimal("NaN"), ValueError),
+    (HEAT, Decimal("sNaN"), ValueError),
+    (COMFORT, "20.15", TypeError),
+    (COMFORT, None, TypeError),
+    (COMFORT, 1 + 0j, TypeError),
+    (COMFORT, [], TypeError),
+    (COMFORT, float("nan"), ValueError),
+    (COMFORT, float("inf"), ValueError),
+    (COMFORT, float("-inf"), ValueError),
+    (COMFORT, Decimal("NaN"), ValueError),
+    (COMFORT, Decimal("sNaN"), ValueError),
+    (COMFORT, Decimal("Infinity"), ValueError),
+    (COMFORT, Decimal("1e1000000"), ValueError),
+    (COMFORT, -327.69, ValueError),
+    (COMFORT, 327.68, ValueError),
+    (COMFORT, 655.36, ValueError),
+    (COMFORT, -(10 ** 400), ValueError),
+    ("holding_operational_mode", -32769, ValueError),
+    ("holding_operational_mode", 32768, ValueError),
+])
+def test_invalid_write_values_do_not_touch_transport(pump, register, value, error):
+    pump._client.is_open.return_value = False
+    with pytest.raises(error, match=register):
+        asyncio.run(pump.async_set(register, value))
+    assert pump._client.mock_calls == []
+
+
+@pytest.mark.parametrize("value,expected", [(0, 0), (65535, 65535), (-1, None), (65536, None)])
+def test_unsigned_write_word_bounds(pump, monkeypatch, value, expected):
+    meta = dict(REGISTERS[COMFORT], datatype="uint", scale=1)
+    monkeypatch.setitem(REGISTERS, COMFORT, meta)
+    if expected is None:
+        with pytest.raises(ValueError, match=COMFORT):
+            asyncio.run(pump.async_set(COMFORT, value))
+        assert pump._client.mock_calls == []
+    else:
+        asyncio.run(pump.async_set(COMFORT, value))
+        pump._client.write_single_register.assert_called_once_with(meta[KEY_ADDRESS], expected)
 
 
 @pytest.mark.parametrize("last_error", [0, 1])
@@ -448,12 +514,12 @@ def test_successful_connection_open(pump, operation):
     pump._client.close.assert_called_once_with()
 
 
-def test_cannot_write_read_only_register(pump):
-    with pytest.raises(ValueError, match=ROOM):
-        asyncio.run(pump.async_set(ROOM, 20))
-    pump._client.write_single_coil.assert_not_called()
-    pump._client.write_single_register.assert_not_called()
-    pump._client.close.assert_called_once_with()
+@pytest.mark.parametrize("register,error", [(ROOM, ValueError), ("unknown_register", KeyError)])
+def test_invalid_write_register_does_not_touch_transport(pump, register, error):
+    pump._client.is_open.return_value = False
+    with pytest.raises(error, match=register):
+        asyncio.run(pump.async_set(register, 20))
+    assert pump._client.mock_calls == []
 
 
 def test_numeric_exception_code_keeps_legacy_message_args():

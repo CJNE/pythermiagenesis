@@ -73,6 +73,21 @@ a general empty-dictionary guard should account for a request containing only
 that disabled register. Continue handling actual read/write exceptions as failed
 operations, and do not automatically retry a failed write.
 
+### Write-value validation
+
+Local write errors are rejected before opening or otherwise touching the
+transport. Coils accept booleans and numeric `0`/`1`, not arbitrary truthy values
+such as the string `"false"`. Holding registers accept finite real numbers
+(including `Decimal`); their scaled values must fit the register's 16-bit signed
+or unsigned representation. These are encoding limits, not device-specific
+operating limits.
+
+Unsupported value types raise `TypeError`; invalid numeric values and read-only
+registers raise `ValueError`; unknown names raise `KeyError`. Messages identify
+the register. These are not uncertain transport writes and are not wrapped as
+`ThermiaWriteError`. Valid writes retain the existing acknowledgement and cleanup
+behavior.
+
 ### Mega default polls
 
 The Mega discrete-input block endpoints now include the documented alarm class E
