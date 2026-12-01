@@ -57,6 +57,14 @@ raises `ThermiaReadError` and preserves the previous snapshot. The implicit coil
 is returned only if explicitly requested (or included by the default model
 selection); other `only_registers` filtering remains intact.
 
+### Write precision
+
+Holding-register writes round to the nearest register unit after scaling, with
+halfway values rounded to even. Floats use their decimal string representation
+before scaling, so `20.15` at scale 100 is encoded as `2015`, not `2014`.
+For example, `1.005` and `1.015` at that scale encode as `100` and `102`.
+Signed encoding follows rounding; coil writes are unchanged.
+
 ### Async callers and Home Assistant
 
 These coroutines still execute **synchronous pyModbusTCP socket I/O** internally.

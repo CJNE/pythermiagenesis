@@ -1,6 +1,7 @@
 """Regression tests using the real library and a mocked Modbus transport only."""
 
 import asyncio
+from decimal import Decimal
 from unittest.mock import Mock, call
 
 import pytest
@@ -87,13 +88,32 @@ def test_write_exception_keeps_cause(pump, register, method, error):
     pump._client.close.assert_called_once_with()
 
 
+@pytest.mark.parametrize("kind", ["inverter", "mega"])
 @pytest.mark.parametrize("register,value,method,encoded", [
     (HEAT, True, "write_single_coil", True),
     (HEAT, False, "write_single_coil", False),
     (COMFORT, 21.5, "write_single_register", 2150),
     (COMFORT, -5.5, "write_single_register", 65536 - 550),
+    (COMFORT, 20.15, "write_single_register", 2015),
+    (COMFORT, -20.15, "write_single_register", 65536 - 2015),
+    (COMFORT, 19.99, "write_single_register", 1999),
+    (COMFORT, -19.99, "write_single_register", 65536 - 1999),
+    (COMFORT, 1.005, "write_single_register", 100),
+    (COMFORT, 1.015, "write_single_register", 102),
+    (COMFORT, -1.005, "write_single_register", 65536 - 100),
+    (COMFORT, -1.015, "write_single_register", 65536 - 102),
+    (COMFORT, 20.154, "write_single_register", 2015),
+    (COMFORT, 20.156, "write_single_register", 2016),
+    (COMFORT, Decimal("20.15"), "write_single_register", 2015),
+    (COMFORT, 0, "write_single_register", 0),
+    (COMFORT, True, "write_single_register", 100),
+    ("holding_set_point_pool_hysteresis", 2.45, "write_single_register", 24),
+    ("holding_set_point_pool_hysteresis", 2.55, "write_single_register", 26),
+    ("holding_operational_mode", 2.5, "write_single_register", 2),
+    ("holding_operational_mode", 3.5, "write_single_register", 4),
 ])
-def test_successful_write_preserves_encoding(pump, register, value, method, encoded):
+def test_successful_write_preserves_encoding(pump, kind, register, value, method, encoded):
+    pump._kind = kind
     assert asyncio.run(pump.async_set(register, value)) is None
     getattr(pump._client, method).assert_called_once_with(
         REGISTERS[register][KEY_ADDRESS], encoded
