@@ -42,6 +42,17 @@ still return `None`; successful updates return a dictionary.
   callers no longer need to access `thermia._client`. If cleanup itself fails
   while handling an operation error, it is logged without masking that error.
 
+### Register-type filtering
+
+`async_update(register_types=...)` selects register types from `coil`, `dinput`,
+`input`, and `holding`; the default includes all four. An empty iterable selects
+nothing. When combined with `only_registers`, both filters apply. Without an
+explicit register list, model selection still applies.
+
+A selected conditional setpoint may require a coil read even when only holding
+registers were selected. That prerequisite is not returned unless both filters
+also select it. A filtered-out setpoint does not trigger a prerequisite read.
+
 ### Conditional fixed-system-supply setpoint
 
 Requesting `holding_fixed_system_supply_set_point` automatically reads the
