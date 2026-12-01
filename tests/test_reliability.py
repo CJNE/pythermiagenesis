@@ -497,6 +497,73 @@ def test_pool_temperature_scaling_in_shared_chunk(pump, kind):
     pump._client.close.assert_called_once_with()
 
 
+@pytest.mark.parametrize("kind", ["inverter", "mega"])
+@pytest.mark.parametrize("register_types", [
+    [], ["coil"], ["dinput"], ["input"], ["holding"], ["coil", "input"],
+])
+@pytest.mark.parametrize("explicit", [False, True])
+def test_register_type_filter(pump, kind, register_types, explicit):
+    pump._kind = kind
+    registers = [HEAT, "dinput_alarm_active_class_a", ROOM, COMFORT]
+    selection = registers if explicit else [
+        name for name, meta in REGISTERS.items() if meta[kind]
+    ]
+    # A disabled conditional setpoint is deliberately absent from default results.
+    selection = [name for name in selection if name != FIXED]
+    kwargs = {"only_registers": selection} if explicit else {}
+    if not explicit:
+        pump._client.read_coils.side_effect = lambda a, n: [False] * n
+    data = asyncio.run(pump.async_update(register_types, **kwargs))
+    expected = {
+        name for name in selection if REGISTERS[name][KEY_REG_TYPE] in register_types
+    }
+    assert data.keys() == expected
+    assert pump.data == data
+    for regtype, reader in (
+        ("coil", pump._client.read_coils),
+        ("dinput", pump._client.read_discrete_inputs),
+        ("input", pump._client.read_input_registers),
+        ("holding", pump._client.read_holding_registers),
+    ):
+        # A holding-only default poll may still read its required enable coil.
+        prerequisite = not explicit and "holding" in register_types
+        if regtype not in register_types and not (regtype == "coil" and prerequisite):
+            reader.assert_not_called()
+
+
+@pytest.mark.parametrize("kind", ["inverter", "mega"])
+@pytest.mark.parametrize("enabled", [False, True])
+def test_holding_filter_reads_but_does_not_return_prerequisite(pump, kind, enabled):
+    pump._kind = kind
+    pump._client.read_coils.side_effect = lambda a, n: [enabled] * n
+    data = asyncio.run(pump.async_update(
+        iter(["holding"]), only_registers=[FIXED, ENABLE, COMFORT]
+    ))
+    expected = {COMFORT: 45.0}
+    if enabled:
+        expected[FIXED] = 45.0
+    assert data == expected
+    pump._client.read_coils.assert_called_once_with(REGISTERS[ENABLE][KEY_ADDRESS], 1)
+
+
+def test_filtered_out_setpoint_does_not_read_prerequisite(pump):
+    assert asyncio.run(pump.async_update(["input"], only_registers=[FIXED])) == {}
+    pump._client.read_coils.assert_not_called()
+    pump._client.read_holding_registers.assert_not_called()
+
+
+def test_type_filtered_dependency_failure_preserves_snapshot(pump):
+    previous = {FIXED: 45}
+    pump.data = previous
+    pump._client.read_coils.side_effect = None
+    pump._client.read_coils.return_value = None
+    with pytest.raises(ThermiaReadError):
+        asyncio.run(pump.async_update(["holding"], only_registers=[FIXED]))
+    assert pump.data is previous
+    pump._client.read_holding_registers.assert_not_called()
+    pump._client.close.assert_called_once_with()
+
+
 def test_empty_filter_does_not_read_any_register(pump):
     pump.data = {HEAT: True}
     assert update(pump, []) == {}
