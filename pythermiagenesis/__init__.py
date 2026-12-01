@@ -7,6 +7,8 @@ import logging
 import datetime
 import asyncio
 from contextlib import contextmanager
+from decimal import Decimal
+from numbers import Real
 
 from time import sleep
 
@@ -108,8 +110,7 @@ class ThermiaGenesis:  # pylint:disable=too-many-instance-attributes
 
     async def async_set(self, register, value):
         """Write once; raise ThermiaWriteError if not acknowledged."""
-        with self._connection():
-            await self._set_data(register, value)
+        await self._set_data(register, value)
 
     async def async_update(self, register_types=REG_TYPES, only_registers=None):
         """Publish a complete poll, or raise and keep the previous snapshot."""
@@ -150,31 +151,51 @@ class ThermiaGenesis:  # pylint:disable=too-many-instance-attributes
         address = meta[KEY_ADDRESS]
         scale = meta[KEY_SCALE]
 
+        if regtype not in (REG_COIL, REG_HOLDING):
+            raise ValueError(f"Register {register} cannot be changed")
+        if not isinstance(value, (Real, Decimal)):
+            raise TypeError(f"Register {register} requires a numeric value")
+        if isinstance(value, Decimal) and not value.is_finite():
+            raise ValueError(f"Register {register} requires a finite value")
+
         if regtype == REG_COIL:
+            if value not in (0, 1):
+                raise ValueError(f"Coil {register} requires a boolean or numeric 0/1")
             write = self._client.write_single_coil
-            converted_value = value
-        elif regtype == REG_HOLDING:
+            converted_value = bool(value)
+        else:
             write = self._client.write_single_register
-            converted_value = int(value * scale)
+            minimum, maximum = (
+                (-32768, 32767) if meta[KEY_DATATYPE] == TYPE_INT else (0, 65535)
+            )
+            try:
+                scaled_value = value * scale
+            except ArithmeticError as err:
+                raise ValueError(f"Register {register} value is out of range") from err
+            if not minimum <= scaled_value <= maximum:
+                raise ValueError(
+                    f"Register {register} scaled value must be between "
+                    f"{minimum} and {maximum}"
+                )
+            converted_value = int(scaled_value)
             if meta[KEY_DATATYPE] == TYPE_INT:
                 converted_value = num_to_bin(converted_value)
-        else:
-            raise ValueError(f"Register {register} cannot be changed")
 
-        await asyncio.sleep(self._delay)
-        _LOGGER.debug(
-            "Set %s register %s at %s value %s (%s)",
-            regtype, register, address, converted_value, value,
-        )
-        message = f"Failed to write {regtype} register {register} at address {address}"
-        try:
-            acknowledged = write(address, converted_value)
-        except Exception as err:
-            raise ThermiaWriteError(message) from err
-        if not acknowledged:
-            raise ThermiaWriteError(
-                f"{message} (Modbus error {self._client.last_error()})"
+        with self._connection():
+            await asyncio.sleep(self._delay)
+            _LOGGER.debug(
+                "Set %s register %s at %s value %s (%s)",
+                regtype, register, address, converted_value, value,
             )
+            message = f"Failed to write {regtype} register {register} at address {address}"
+            try:
+                acknowledged = write(address, converted_value)
+            except Exception as err:
+                raise ThermiaWriteError(message) from err
+            if not acknowledged:
+                raise ThermiaWriteError(
+                    f"{message} (Modbus error {self._client.last_error()})"
+                )
         return value
 
     async def _get_data(self, registers):
