@@ -7,6 +7,7 @@ import logging
 import datetime
 import asyncio
 from contextlib import contextmanager
+from decimal import Decimal
 
 from time import sleep
 
@@ -155,7 +156,9 @@ class ThermiaGenesis:  # pylint:disable=too-many-instance-attributes
             converted_value = value
         elif regtype == REG_HOLDING:
             write = self._client.write_single_register
-            converted_value = int(value * scale)
+            # Quantize decimal float input, not its binary multiplication error.
+            number = Decimal(str(value)) if isinstance(value, float) else value
+            converted_value = round(number * scale)
             if meta[KEY_DATATYPE] == TYPE_INT:
                 converted_value = num_to_bin(converted_value)
         else:
