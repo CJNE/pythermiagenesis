@@ -6,7 +6,7 @@ from setuptools import setup
 
 setup(
     name="pythermiagenesis",
-    version="0.1.11",
+    version="0.1.12",
     author="Johan Isaksson",
     author_email="johan@generatorhallen.se",
     description="Python wrapper for getting data from Thermia Mega and Inverter heat pumps \
