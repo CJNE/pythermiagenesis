@@ -69,7 +69,19 @@ def command(args):
 
 
 def release_for(version):
-    return api("releases/tags/" + quote(version, safe=""), missing=True)
+    published = api("releases/tags/" + quote(version, safe=""), missing=True)
+    if published is not None:
+        return published
+    # The tag endpoint only exposes published releases, not drafts.
+    page = 1
+    while True:
+        releases = api("releases?per_page=100&page=" + str(page))
+        for candidate in releases:
+            if candidate["tag_name"] == version:
+                return candidate
+        if len(releases) < 100:
+            return None
+        page += 1
 
 
 def verify_tag(version, sha):
