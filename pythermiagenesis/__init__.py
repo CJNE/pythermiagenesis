@@ -114,6 +114,7 @@ class ThermiaGenesis:  # pylint:disable=too-many-instance-attributes
 
     async def async_update(self, register_types=REG_TYPES, only_registers=None):
         """Publish a complete poll, or raise and keep the previous snapshot."""
+        register_types = set(register_types)
         with self._connection():
             if only_registers is not None:
                 use_registers = only_registers
@@ -123,7 +124,10 @@ class ThermiaGenesis:  # pylint:disable=too-many-instance-attributes
                 ]
             # Keep chunks ordered by register type and address.
             use_registers = sorted(
-                use_registers,
+                (
+                    name for name in use_registers
+                    if REGISTERS[name][KEY_REG_TYPE] in register_types
+                ),
                 key=lambda name: (
                     REGISTERS[name][KEY_REG_TYPE], REGISTERS[name][KEY_ADDRESS]
                 ),
