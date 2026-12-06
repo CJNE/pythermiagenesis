@@ -21,6 +21,8 @@ class GitHub:
     def __init__(self):
         self.calls = []
         self.release = None
+        self.version = "0.2.0"
+        self.release_pages = {}
         self.tag = None
         self.annotations = {}
         self.changelog = "Generated changelog."
@@ -38,7 +40,17 @@ class GitHub:
             if status != 200:
                 return self.response(args, status, {"message": "API error"})
             if path.startswith("releases/tags/"):
-                data = self.release
+                # GitHub's tag endpoint does not expose drafts, even to writers.
+                data = self.release if (
+                    self.release and not self.release["draft"]
+                    and path == "releases/tags/" + self.version
+                ) else None
+            elif path.startswith("releases?per_page=100&page="):
+                page = int(path.rsplit("=", 1)[1])
+                default = [dict(self.release, tag_name=self.version)] if (
+                    page == 1 and self.release is not None
+                ) else []
+                data = self.release_pages.get(page, default)
             elif path.startswith("git/ref/tags/"):
                 data = {"object": self.tag} if self.tag else None
             elif path.startswith("git/tags/"):
@@ -55,6 +67,7 @@ class GitHub:
             return subprocess.CompletedProcess(args, 0, json.dumps(self.prs[args[2]]), "")
         if args[:2] == ["release", "create"]:
             assert self.tag is not None  # The workflow never lets gh invent a tag.
+            self.version = args[2]
             self.release = {"draft": True, "prerelease": "--prerelease" in args}
         elif args[:2] == ["release", "edit"]:
             self.release["draft"] = False
@@ -172,7 +185,35 @@ def test_existing_draft_resumes_without_recreating_tag_or_notes(github, capsys):
     github.tag = {"type": "commit", "sha": SHA}
     release.prepare("0.2.0", False, SHA)
     assert capsys.readouterr().out == "publish=true\n"
-    assert len(github.calls) == 2  # Read release and verify tag, no mutations.
+    assert len(github.calls) == 3  # Tag lookup, draft listing, tag verification only.
+
+
+@pytest.mark.parametrize("draft", [False, True])
+def test_release_lookup_finds_exact_tag_on_later_pages(github, draft):
+    unrelated = {"tag_name": "0.2.0rc1", "draft": True, "prerelease": True}
+    target = {"tag_name": "0.2.0", "draft": draft, "prerelease": False}
+    github.release_pages = {1: [unrelated] * 100, 2: [target]}
+    assert release.release_for("0.2.0") == target
+    assert len(github.calls) == 3
+
+
+@pytest.mark.parametrize("full_page", [False, True])
+def test_release_absence_requires_searching_all_pages(github, full_page):
+    unrelated = {"tag_name": "0.1.0", "draft": True, "prerelease": False}
+    github.release_pages[1] = [unrelated] * 100 if full_page else []
+    assert release.release_for("0.2.0") is None
+    assert len(github.calls) == (3 if full_page else 2)
+
+
+@pytest.mark.parametrize("page", [1, 2])
+@pytest.mark.parametrize("status", [403, 404, 429, 500])
+def test_draft_listing_errors_fail_before_mutation(github, page, status):
+    github.release_pages[1] = [{"tag_name": "0.1.0"}] * 100
+    github.errors["releases?per_page=100&page=" + str(page)] = status
+    with pytest.raises(release.ApiError):
+        release.prepare("0.2.0", False, SHA)
+    assert github.tag is None and github.release is None
+    assert all(args[0] == "api" and "--method" not in args for args in github.calls)
 
 
 @pytest.mark.parametrize("tagged,prerelease", [(False, False), (True, True)])

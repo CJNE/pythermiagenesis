@@ -71,6 +71,9 @@ retained unchanged, including its own list of PRs.
   PyPI. PyPI files are immutable and are never overwritten. Finalization runs
   only after a successful upload step. Never delete/move tags or releases to
   publish different code under the same version.
+- Published releases are looked up by tag; drafts are found by exact tag name
+  in the paginated release list. GitHub's release-by-tag endpoint does not expose
+  drafts, so its 404 alone does not mean no release exists.
 - GitHub/API/network errors fail closed. Only HTTP 404 means a missing release
   or tag. A notes-generation failure happens before creating a new tag.
 
