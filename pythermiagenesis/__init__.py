@@ -226,12 +226,14 @@ class ThermiaGenesis:  # pylint:disable=too-many-instance-attributes
             meta = REGISTERS[name]
 
             reg_address = meta[KEY_ADDRESS]
+            width = 2 if meta[KEY_DATATYPE] in (TYPE_LONG, TYPE_LONG_LE) else 1
+            reg_end = reg_address + width - 1
             if (
                 chunk == None  # First iteration
                 or chunk[KEY_REG_TYPE] != meta[KEY_REG_TYPE]  # New register type
-                or (reg_address - chunk["start"])
+                or (reg_end - chunk["start"])
                 >= self.MAX_REGISTERS  # Exceeds max number of registers per request
-                or reg_address > chunk["range_end"]
+                or reg_end > chunk["range_end"]
             ):  # Address belongs to another register block
                 if chunk != None:
                     chunks.append(chunk)
@@ -242,31 +244,25 @@ class ThermiaGenesis:  # pylint:disable=too-many-instance-attributes
                     "slots": {name: 0},
                 }
 
-                if (
-                    meta[KEY_DATATYPE] == TYPE_LONG
-                    or meta[KEY_DATATYPE] == TYPE_LONG_LE
-                ):
-                    chunk["end"] = start + 1
-                else:
-                    chunk["end"] = start
+                # An individual value stays intact even with max_registers=1.
+                chunk["end"] = reg_end
 
                 in_range = list(
                     filter(
-                        lambda x: x[0] <= start and x[1] >= start,
+                        lambda x: x[0] <= start and x[1] >= reg_end,
                         REGISTER_RANGES[self._kind][meta[KEY_REG_TYPE]],
                     )
                 )
+                if not in_range:
+                    raise ThermiaReadError(
+                        f"Cannot read {meta[KEY_REG_TYPE]} register {name} at address "
+                        f"{start} length {width}: no configured block contains the whole value"
+                    )
                 chunk["range_end"] = in_range[0][1]
 
             else:
                 chunk["slots"][name] = reg_address - start
-                if (
-                    meta[KEY_DATATYPE] == TYPE_LONG
-                    or meta[KEY_DATATYPE] == TYPE_LONG_LE
-                ):
-                    chunk["end"] = reg_address + 1
-                else:
-                    chunk["end"] = reg_address
+                chunk["end"] = reg_end
         if chunk != None:
             chunks.append(chunk)
         _LOGGER.debug(

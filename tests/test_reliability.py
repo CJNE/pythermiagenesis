@@ -384,11 +384,15 @@ def test_demand_status_decoding(pump, kind, register, raw, expected):
     pump._client.close.assert_called_once_with()
 
 
-@pytest.mark.parametrize("register,words,expected", [
-    ("input_compressor_operating_hours", [1, 2], 65538),
-    ("input_electric_meter_kwh_total", [2, 1], 6553.8),
+@pytest.mark.parametrize("limit", [1, 2, 16])
+@pytest.mark.parametrize("kind,register,words,expected", [
+    ("inverter", "input_compressor_operating_hours", [1, 2], 65538),
+    ("mega", "input_compressor_operating_hours", [1, 2], 65538),
+    ("inverter", "input_electric_meter_kwh_total", [2, 1], 6553.8),
 ])
-def test_two_word_reads_preserve_decoding(pump, register, words, expected):
+def test_two_word_reads_preserve_decoding(pump, kind, register, words, expected, limit):
+    pump._kind = kind
+    pump.MAX_REGISTERS = limit
     pump._client.read_input_registers.side_effect = None
     pump._client.read_input_registers.return_value = words
     assert update(pump, [register]) == {register: expected}
@@ -397,16 +401,133 @@ def test_two_word_reads_preserve_decoding(pump, register, words, expected):
     )
 
 
-@pytest.mark.parametrize("register", [
-    "input_compressor_operating_hours", "input_electric_meter_kwh_total",
+@pytest.mark.parametrize("limit", [1, 16])
+@pytest.mark.parametrize("kind,register", [
+    ("inverter", "input_compressor_operating_hours"),
+    ("mega", "input_compressor_operating_hours"),
+    ("inverter", "input_electric_meter_kwh_total"),
 ])
-def test_missing_second_word_is_a_failed_read(pump, register):
+def test_missing_second_word_is_a_failed_read(pump, kind, register, limit):
+    pump._kind = kind
+    pump.MAX_REGISTERS = limit
+    previous = {HEAT: True, register: 123}
+    pump.data = previous
+    pump.firmware = "old"
     pump._client.read_input_registers.side_effect = None
     pump._client.read_input_registers.return_value = [1]
     with pytest.raises(ThermiaReadError, match="length 2"):
         update(pump, [register])
-    assert pump.data == {}
+    assert pump.data is previous
+    assert pump.firmware == "old"
     pump._client.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("capacity", [-1, 0, 1])
+@pytest.mark.parametrize("kind,first,register,words,expected,span", [
+    ("inverter", "input_cooling_season_integral_value",
+     "input_tap_water_operating_hours", [1, 2], 65538, 16),
+    ("mega", "input_cooling_season_integral_value",
+     "input_tap_water_operating_hours", [1, 2], 65538, 16),
+    ("inverter", "input_condenser_circulation_pump_speed",
+     "input_external_additional_heater_operating_hours", [1, 2], 65538, 15),
+    ("mega", "input_condenser_circulation_pump_speed",
+     "input_external_additional_heater_operating_hours", [1, 2], 65538, 15),
+    ("inverter", "input_buffer_tank_charge_set_point",
+     "input_electric_meter_kwh_total", [2, 1], 6553.8, 17),
+])
+def test_chunk_limit_counts_both_words(
+    pump, kind, first, register, words, expected, span, capacity
+):
+    pump._kind = kind
+    pump.MAX_REGISTERS = span + capacity
+    start = REGISTERS[first][KEY_ADDRESS]
+    address = REGISTERS[register][KEY_ADDRESS]
+    raw = {address: words[0], address + 1: words[1]}
+    pump._client.read_input_registers.side_effect = lambda a, n: [
+        raw.get(i, 0) for i in range(a, a + n)
+    ]
+    assert update(pump, [register, first]) == {first: 0, register: expected}
+    if capacity < 0:
+        requests = [call(start, 1), call(address, 2)]
+    else:
+        requests = [call(start, span)]
+    assert pump._client.read_input_registers.call_args_list == requests
+    pump._client.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("kind", ["inverter", "mega"])
+@pytest.mark.parametrize("limit,requests", [
+    (1, [call(48, 2), call(50, 2), call(52, 2)]),
+    (2, [call(48, 2), call(50, 2), call(52, 2)]),
+    (3, [call(48, 2), call(50, 2), call(52, 2)]),
+    (4, [call(48, 4), call(52, 2)]),
+    (5, [call(48, 4), call(52, 2)]),
+    (6, [call(48, 6)]),
+])
+def test_adjacent_two_word_values_stay_intact(pump, kind, limit, requests):
+    pump._kind = kind
+    pump.MAX_REGISTERS = limit
+    words = [1, 2, 3, 4, 5, 6]
+    pump._client.read_input_registers.side_effect = lambda a, n: words[a - 48:a - 48 + n]
+    expected = {
+        "input_compressor_operating_hours": 65538,
+        "input_tap_water_operating_hours": 196612,
+        "input_external_additional_heater_operating_hours": 327686,
+    }
+    assert update(pump, list(reversed(expected))) == expected
+    assert pump._client.read_input_registers.call_args_list == requests
+
+
+@pytest.mark.parametrize("kind", ["inverter", "mega"])
+@pytest.mark.parametrize("ranges,requests", [
+    ([[0, 47], [48, 174]], [call(44, 1), call(48, 2)]),
+    ([[0, 48], [48, 174]], [call(44, 1), call(48, 2)]),
+    ([[0, 49], [50, 174]], [call(44, 6)]),
+    ([[0, 48], [49, 174]], None),
+])
+def test_two_word_values_fit_a_whole_block(pump, monkeypatch, kind, ranges, requests):
+    pump._kind = kind
+    # Synthetic boundaries exercise both words without changing real model ranges.
+    monkeypatch.setitem(REGISTER_RANGES[kind], "input", ranges)
+    raw = {44: 1234, 48: 1, 49: 2}
+    pump._client.read_input_registers.side_effect = lambda a, n: [
+        raw.get(i, 0) for i in range(a, a + n)
+    ]
+    registers = ["input_brine_circulation_pump_speed", "input_compressor_operating_hours"]
+    previous = {HEAT: True}
+    pump.data = previous
+    if requests is None:
+        with pytest.raises(ThermiaReadError, match="input_compressor_operating_hours"):
+            update(pump, registers)
+        assert pump.data is previous
+        pump._client.read_input_registers.assert_not_called()
+    else:
+        assert update(pump, registers) == {
+            "input_brine_circulation_pump_speed": 12.34,
+            "input_compressor_operating_hours": 65538,
+        }
+        assert pump._client.read_input_registers.call_args_list == requests
+    pump._client.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("limit,requests", [
+    (1, [call(83, 2), call(86, 1)]),
+    (2, [call(83, 2), call(86, 1)]),
+    (3, [call(83, 2), call(86, 1)]),
+    (4, [call(83, 4)]),
+])
+def test_energy_counter_can_share_a_chunk_with_a_later_value(pump, limit, requests):
+    pump.MAX_REGISTERS = limit
+    raw = {83: 2, 84: 1, 86: 1234}
+    pump._client.read_input_registers.side_effect = lambda a, n: [
+        raw.get(i, 0) for i in range(a, a + n)
+    ]
+    expected = {
+        "input_electric_meter_kwh_total": 6553.8,
+        "input_twc_valve_position": 12.34,
+    }
+    assert update(pump, list(expected)) == expected
+    assert pump._client.read_input_registers.call_args_list == requests
 
 
 @pytest.mark.parametrize("registers,method", [
@@ -435,6 +556,19 @@ def test_default_poll_keeps_model_filtering(pump, kind, enabled):
         expected.discard(FIXED)
     assert data.keys() == expected
     pump._client.close.assert_called_once_with()
+    for regtype, reader in (
+        ("coil", pump._client.read_coils),
+        ("dinput", pump._client.read_discrete_inputs),
+        ("input", pump._client.read_input_registers),
+        ("holding", pump._client.read_holding_registers),
+    ):
+        for request in reader.call_args_list:
+            address, length = request.args
+            assert length <= pump.MAX_REGISTERS
+            assert any(
+                start <= address and address + length - 1 <= end
+                for start, end in REGISTER_RANGES[kind][regtype]
+            ), (regtype, address, length)
     for request in pump._client.read_holding_registers.call_args_list:
         address, length = request.args
         if not enabled:
