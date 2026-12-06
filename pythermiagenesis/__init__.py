@@ -172,16 +172,18 @@ class ThermiaGenesis:  # pylint:disable=too-many-instance-attributes
             minimum, maximum = (
                 (-32768, 32767) if meta[KEY_DATATYPE] == TYPE_INT else (0, 65535)
             )
+            # Quantize decimal float input, not its binary multiplication error.
+            number = Decimal(str(value)) if isinstance(value, float) else value
             try:
-                scaled_value = value * scale
+                scaled_value = number * scale
+                if not minimum <= scaled_value <= maximum:
+                    raise ValueError(
+                        f"Register {register} scaled value must be between "
+                        f"{minimum} and {maximum}"
+                    )
             except ArithmeticError as err:
                 raise ValueError(f"Register {register} value is out of range") from err
-            if not minimum <= scaled_value <= maximum:
-                raise ValueError(
-                    f"Register {register} scaled value must be between "
-                    f"{minimum} and {maximum}"
-                )
-            converted_value = int(scaled_value)
+            converted_value = round(scaled_value)
             if meta[KEY_DATATYPE] == TYPE_INT:
                 converted_value = num_to_bin(converted_value)
 
