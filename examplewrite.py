@@ -1,41 +1,44 @@
+"""Write the comfort-wheel temperature in Celsius; changes heat-pump operation."""
+
+import argparse
 import asyncio
 import logging
-from sys import argv
+import sys
 
-from pythermiagenesis import ThermiaGenesis
-from pythermiagenesis.const import ATTR_COIL_ENABLE_TAP_WATER, ATTR_HOLDING_EXTERNAL_ADDITIONAL_HEATER_START, ATTR_HOLDING_COMFORT_WHEEL_SETTING
-
-# printer IP address/hostname
-HOST = "10.0.20.8"
-PORT = 502
-logging.basicConfig(level=logging.DEBUG)
+from pythermiagenesis import ThermiaConnectionError, ThermiaGenesis
+from pythermiagenesis.const import ATTR_HOLDING_COMFORT_WHEEL_SETTING
 
 
-async def main():
-    host = argv[1] if len(argv) > 1 else HOST
-    port = argv[2] if len(argv) > 2 else PORT
-    kind = argv[3] if len(argv) > 3 else "inverter"
-
-    # argument kind: inverter - for Diplomat Inverter
-    #                mega     - for Mega
-    thermia = ThermiaGenesis(host, port=port, kind=kind)
+async def main(args):
     try:
-        await thermia.async_set(ATTR_HOLDING_COMFORT_WHEEL_SETTING, 21.0)
-        #await thermia.async_set(ATTR_COIL_ENABLE_TAP_WATER, False)
-        #await thermia.async_set(ATTR_COIL_ENABLE_TAP_WATER, True)
-        #await thermia.async_set(ATTR_HOLDING_EXTERNAL_ADDITIONAL_HEATER_START, -5)
-    except (ConnectionError) as error:
-        print(f"{error}")
-        return
+        thermia = ThermiaGenesis(args.host, port=args.port, kind=args.kind)
+        await thermia.async_set(ATTR_HOLDING_COMFORT_WHEEL_SETTING, args.temperature)
+    except (ThermiaConnectionError, TypeError, ValueError) as error:
+        print(f"Write failed: {error}", file=sys.stderr)
+        return 1
 
-    if thermia.available:
-        print(f"Data available: {thermia.available}")
-        print(f"Model: {thermia.model}")
-        print(f"Firmware: {thermia.firmware}")
-        print(f"Sensors data: {thermia.data}")
+    print(f"Comfort-wheel write acknowledged (requested {args.temperature} °C).")
+    return 0
 
 
-loop = asyncio.get_event_loop()
-loop.run_until_complete(main())
-loop.close()
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("host", help="Heat-pump hostname or IP address")
+    parser.add_argument("temperature", type=float, help="Requested comfort-wheel temperature (°C)")
+    parser.add_argument("--port", type=int, default=502, help="Modbus TCP port (default: 502)")
+    parser.add_argument("--kind", choices=("inverter", "mega"), default="inverter")
+    args = parser.parse_args()
+    if not args.host.strip():
+        parser.error("host must not be empty")
+    if not 1 <= args.port <= 65535:
+        parser.error("--port must be between 1 and 65535")
 
+    logging.basicConfig(level=logging.INFO)
+    # Explicit loop setup supports Python 3.6 as well as Python 3.14.
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        sys.exit(loop.run_until_complete(main(args)))
+    finally:
+        loop.close()
+        asyncio.set_event_loop(None)
