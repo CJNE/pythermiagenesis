@@ -115,6 +115,34 @@ at address 4 and primary-unit/oil-boost statuses at addresses 84–86. Both full
 polls and targeted reads of these registers no longer fail during chunk
 construction. The gaps between blocks and the Inverter ranges are unchanged.
 
+## Examples
+
+These scripts contact real equipment. Use them only with the owner's permission
+and replace the documentation-only address below with the intended heat pump.
+Neither script runs on import or supplies a default host. Use `--help` to see the
+arguments without opening a connection.
+
+Read a complete snapshot (the default model is `inverter` and port is `502`):
+
+```sh
+python example.py 192.0.2.1
+python example.py 192.0.2.1 --kind mega --port 1502
+```
+
+**The write example changes the comfort-wheel setting.** Both the host and the
+requested Celsius value are required; there is no default write value:
+
+```sh
+python examplewrite.py 192.0.2.1 20.15
+```
+
+It writes once and reports acknowledgement, not a readback or a guarantee that
+the device retained the exact requested value. Do not retry automatically after
+a missing acknowledgement: the write may already have been applied. Argument
+errors exit with status 2; operation failures print to stderr and exit with
+status 1; success exits with status 0. `--port` and `--kind` replace the old
+positional connection options in both scripts.
+
 ## Tests
 
 Use a separate development environment, not a running Home Assistant environment:
