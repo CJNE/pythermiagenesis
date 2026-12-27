@@ -5,6 +5,11 @@ A python library for Thermia Diplomat Inverter/Mega heatpumps.
 This library communicates with the device using Modbus TCP.
 Set BMC to Modbus TCP on your heat pump to enable communication through this library.
 
+## Update Modbus Protocol Genesis platform: Version 17.1 (0.1.12)
+Modbus protocol Genesis platform Version 10 updated to Version 17.1.  
+Only extra adressed added and none changed or deleted to keep compatibility with older 
+installed modbus protocols.
+
 ## Pool temperature scaling (0.1.11)
 
 Pool supply and return line temperatures (input-register addresses 119 and 120)
@@ -163,7 +168,10 @@ version-driven publishing, prerelease tags and recovery from failed uploads.
 
 ## documentation
 
-Thermia Modbus TCP documentation: <https://www.tcmadmin.thermia.se/docroot/dokumentbank/Modbus%20protocol%20for%20Genesis%20platform%2010.pdf>
+Thermia Modbus TCP documentation according to model:  
+MEGA <https://www.geotherma.be/wp-content/uploads/2026/02/Modbus-protocol-for-Genesis-platform-17.1-MEGA.pdf>  
+Atlas, Calibra & Diplomat Inverter <https://www.geotherma.be/wp-content/uploads/2023/11/Thermia-modbus-protocol.pdf>  
+~~Athena <https://www.geotherma.be/wp-content/uploads/2026/02/Modbus-protocol-for-Genesis-platform-17.1-Athena.pdf>~~
 
 ## Request batching
 
