@@ -26,6 +26,7 @@ from pythermiagenesis.const import (
     KEY_ADDRESS,
     KEY_DATATYPE,
     KEY_REG_TYPE,
+    KEY_SCALE,
     REGISTER_RANGES,
     REGISTERS,
     TYPE_LONG,
@@ -641,12 +642,13 @@ def test_mega_digital_chunks_preserve_gaps(pump):
         "dinput_primary_unit_no_secondary_alarm",  # 85
         "dinput_oil_boost_in_progress",  # 86
         "dinput_compressor_control_signal",  # 199
+        "dinput_refrigerant_safety_module_internal_failure_1", # 247
     ]
     assert update(pump, list(reversed(registers))) == {
         name: False for name in registers
     }
     assert pump._client.read_discrete_inputs.call_args_list == [
-        call(3, 2), call(9, 78), call(199, 1)
+        call(3, 2), call(9, 78), call(199, 49)
     ]
     pump._client.close.assert_called_once_with()
 
@@ -795,3 +797,307 @@ def test_empty_filter_does_not_read_any_register(pump):
     pump._client.read_coils.assert_not_called()
     pump._client.read_input_registers.assert_not_called()
     pump._client.close.assert_called_once_with()
+
+
+MEGA_ONLY_REGISTER_CASES = [
+    # naam, type, adres, schaal, datatype, read-methode, ruwe waarde, verwacht
+    ("coil_external_brine_pump_control_enable_delta_control",
+     "coil", 63, 1, "bit", "read_coils", True, True),
+    ("coil_external_brine_pump_control_intermediate_heat_exchanger",
+     "coil", 64, 1, "bit", "read_coils", True, True),
+
+    ("dinput_refrigerant_safety_module_internal_failure_1",
+     "dinput", 247, 1, "bit", "read_discrete_inputs", True, True),
+    ("dinput_refrigerant_safety_module_internal_failure_2",
+     "dinput", 248, 1, "bit", "read_discrete_inputs", True, True),
+    ("dinput_ventilation_test_failed_pressure_sensor_triggered_before_test",
+     "dinput", 249, 1, "bit", "read_discrete_inputs", True, True),
+    ("dinput_ventilation_test_failed_pressure_sensor_not_triggered_during_test",
+     "dinput", 250, 1, "bit", "read_discrete_inputs", True, True),
+    ("dinput_refrigerant_leakage_detected",
+     "dinput", 251, 1, "bit", "read_discrete_inputs", True, True),
+    ("dinput_refrigerant_leakage_sensor_failure",
+     "dinput", 252, 1, "bit", "read_discrete_inputs", True, True),
+    ("dinput_refrigerant_safety_module_communication_error",
+     "dinput", 253, 1, "bit", "read_discrete_inputs", True, True),
+    ("dinput_ventilation_test_failed",
+     "dinput", 254, 1, "bit", "read_discrete_inputs", True, True),
+
+    ("dinput_distribution_circuit_2_pump_control_signal",
+     "dinput", 270, 1, "bit", "read_discrete_inputs", True, True),
+    ("dinput_distribution_circuit_3_pump_control_signal",
+     "dinput", 271, 1, "bit", "read_discrete_inputs", True, True),
+    ("dinput_distribution_circuit_4_pump_control_signal",
+     "dinput", 272, 1, "bit", "read_discrete_inputs", True, True),
+    ("dinput_distribution_circuit_5_pump_control_signal",
+     "dinput", 273, 1, "bit", "read_discrete_inputs", True, True),
+    ("dinput_compressor_allowed_to_run_status",
+     "dinput", 274, 1, "bit", "read_discrete_inputs", True, True),
+
+    ("input_ventilation_test_status",
+     "input", 413, 1, "int", "read_input_registers", 2, 2),
+    ("input_surplus_heat_mixing_valve_position",
+     "input", 414, 100, "int", "read_input_registers", 4550, 45.5),
+    ("input_distribution_circuit_2_humidity",
+     "input", 422, 100, "int", "read_input_registers", 5875, 58.75),
+    ("input_distribution_circuit_3_humidity",
+     "input", 423, 100, "int", "read_input_registers", 5875, 58.75),
+    ("input_distribution_circuit_4_humidity",
+     "input", 424, 100, "int", "read_input_registers", 5875, 58.75),
+    ("input_distribution_circuit_5_humidity",
+     "input", 425, 100, "int", "read_input_registers", 5875, 58.75),
+
+    ("holding_condenser_pump_minimum_speed_tap_water",
+     "holding", 89, 100, "int", "read_holding_registers", 4550, 45.5),
+    ("holding_external_brine_pump_control_desired_delta_temperature",
+     "holding", 121, 100, "int", "read_holding_registers", 425, 4.25),
+    ("holding_external_brine_pump_control_minimum_speed",
+     "holding", 122, 100, "int", "read_holding_registers", 4550, 45.5),
+    ("holding_external_brine_pump_control_maximum_speed",
+     "holding", 123, 100, "int", "read_holding_registers", 4550, 45.5),
+    ("holding_distribution_circuit_2_desired_room_temperature_setpoint",
+     "holding", 322, 100, "int", "read_holding_registers", 2150, 21.5),
+    ("holding_distribution_circuit_3_desired_room_temperature_setpoint",
+     "holding", 323, 100, "int", "read_holding_registers", 2150, 21.5),
+    ("holding_distribution_circuit_4_desired_room_temperature_setpoint",
+     "holding", 324, 100, "int", "read_holding_registers", 2150, 21.5),
+    ("holding_distribution_circuit_5_desired_room_temperature_setpoint",
+     "holding", 325, 100, "int", "read_holding_registers", 2150, 21.5),
+]
+
+
+@pytest.mark.parametrize(
+    "register,regtype,address,scale,datatype,reader_name,raw,expected",
+    MEGA_ONLY_REGISTER_CASES,
+)
+def test_mega_only_register_metadata_and_reading(
+    pump, register, regtype, address, scale, datatype, reader_name, raw, expected
+):
+    pump._kind = "mega"
+    meta = REGISTERS[register]
+
+    assert meta[KEY_REG_TYPE] == regtype
+    assert meta[KEY_ADDRESS] == address
+    assert meta[KEY_SCALE] == scale
+    assert meta[KEY_DATATYPE] == datatype
+    assert meta["mega"] is True
+    assert meta["inverter"] is False
+    assert any(
+        start <= address <= end
+        for start, end in REGISTER_RANGES["mega"][regtype]
+    )
+
+    reader = getattr(pump._client, reader_name)
+    reader.side_effect = None
+    reader.return_value = [raw]
+
+    assert update(pump, [register]) == {register: expected}
+    reader.assert_called_once_with(address, 1)
+    pump._client.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    "register,regtype,address,scale,datatype,reader_name,raw,expected",
+    MEGA_ONLY_REGISTER_CASES,
+)
+def test_mega_only_registers_are_not_enabled_for_inverter(
+    pump, register, regtype, address, scale, datatype, reader_name, raw, expected
+):
+    assert REGISTERS[register]["mega"] is True
+    assert REGISTERS[register]["inverter"] is False
+
+
+@pytest.mark.parametrize(
+    "register,value,method,address,encoded",
+    [
+        (
+            "coil_external_brine_pump_control_enable_delta_control",
+            True, "write_single_coil", 63, True,
+        ),
+        (
+            "coil_external_brine_pump_control_intermediate_heat_exchanger",
+            False, "write_single_coil", 64, False,
+        ),
+        (
+            "holding_condenser_pump_minimum_speed_tap_water",
+            45.5, "write_single_register", 89, 4550,
+        ),
+        (
+            "holding_external_brine_pump_control_desired_delta_temperature",
+            4.25, "write_single_register", 121, 425,
+        ),
+        (
+            "holding_external_brine_pump_control_minimum_speed",
+            45.5, "write_single_register", 122, 4550,
+        ),
+        (
+            "holding_external_brine_pump_control_maximum_speed",
+            45.5, "write_single_register", 123, 4550,
+        ),
+        (
+            "holding_distribution_circuit_2_desired_room_temperature_setpoint",
+            21.5, "write_single_register", 322, 2150,
+        ),
+        (
+            "holding_distribution_circuit_3_desired_room_temperature_setpoint",
+            21.5, "write_single_register", 323, 2150,
+        ),
+        (
+            "holding_distribution_circuit_4_desired_room_temperature_setpoint",
+            21.5, "write_single_register", 324, 2150,
+        ),
+        (
+            "holding_distribution_circuit_5_desired_room_temperature_setpoint",
+            21.5, "write_single_register", 325, 2150,
+        ),
+    ],
+)
+def test_mega_only_writable_register_encoding(
+    pump, register, value, method, address, encoded
+):
+    pump._kind = "mega"
+
+    assert asyncio.run(pump.async_set(register, value)) is None
+
+    getattr(pump._client, method).assert_called_once_with(address, encoded)
+    pump._client.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    "register",
+    [
+        case[0]
+        for case in MEGA_ONLY_REGISTER_CASES
+        if case[1] in ("dinput", "input")
+    ],
+)
+def test_mega_only_read_registers_cannot_be_written(pump, register):
+    with pytest.raises(ValueError):
+        asyncio.run(pump.async_set(register, 1))
+
+    pump._client.write_single_coil.assert_not_called()
+    pump._client.write_single_register.assert_not_called()
+
+
+SHARED_REGISTER_CASES = [
+    # Naam, type, adres, schaal, datatype, read-methode, ruwe waarde, verwacht
+    ("coil_enable_condenser_pump_continuous_operation",
+     "coil", 59, 1, "bit", "read_coils", True, True),
+    ("coil_allow_current_limiter_external_additional_heater",
+     "coil", 60, 1, "bit", "read_coils", True, True),
+    ("coil_allow_current_limiter_secondary_heat_pump_units",
+     "coil", 61, 1, "bit", "read_coils", True, True),
+    ("dinput_tap_water_top_sensor_alarm",
+     "dinput", 87, 1, "bit", "read_discrete_inputs", True, True),
+
+    ("input_control_software_version_major",
+     "input", 311, 1, "int", "read_input_registers", 17, 17),
+    ("input_control_software_version_minor",
+     "input", 312, 1, "int", "read_input_registers", 1, 1),
+    ("input_control_software_version_micro",
+     "input", 313, 1, "int", "read_input_registers", 2, 2),
+    ("input_expansion_valve_opening_degree",
+     "input", 315, 100, "int", "read_input_registers", 4550, 45.5),
+    ("input_inverter_temperature",
+     "input", 319, 1, "int", "read_input_registers", 35, 35),
+
+    ("holding_outdoor_temperature_source",
+     "holding", 117, 1, "int", "read_holding_registers", 1, 1),
+    ("holding_bms_outdoor_temperature",
+     "holding", 118, 100, "int", "read_holding_registers", 65536 - 1250, -12.5),
+    ("holding_maximum_phase_current",
+     "holding", 119, 1, "int", "read_holding_registers", 32, 32),
+    ("holding_compressor_current_hysteresis",
+     "holding", 120, 1, "int", "read_holding_registers", 4, 4),
+    ("holding_desired_power_consumption_control_mode",
+     "holding", 124, 1, "int", "read_holding_registers", 2, 2),
+    ("holding_input_power_limit_during_power_limitation",
+     "holding", 125, 10, "int", "read_holding_registers", 750, 75.0),
+    ("holding_selected_mode_for_mixing_valve_1",
+     "holding", 298, 1, "int", "read_holding_registers", 2, 2),
+]
+
+
+@pytest.mark.parametrize("kind", ["mega", "inverter"])
+@pytest.mark.parametrize(
+    "register,regtype,address,scale,datatype,reader_name,raw,expected",
+    SHARED_REGISTER_CASES,
+)
+def test_shared_register_metadata_and_reading(
+    pump, kind, register, regtype, address, scale, datatype,
+    reader_name, raw, expected
+):
+    pump._kind = kind
+    meta = REGISTERS[register]
+
+    assert meta[KEY_REG_TYPE] == regtype
+    assert meta[KEY_ADDRESS] == address
+    assert meta[KEY_SCALE] == scale
+    assert meta[KEY_DATATYPE] == datatype
+    assert meta["mega"] is True
+    assert meta["inverter"] is True
+    assert any(
+        start <= address <= end
+        for start, end in REGISTER_RANGES[kind][regtype]
+    )
+
+    reader = getattr(pump._client, reader_name)
+    reader.side_effect = None
+    reader.return_value = [raw]
+
+    assert update(pump, [register]) == {register: expected}
+    reader.assert_called_once_with(address, 1)
+    pump._client.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("kind", ["mega", "inverter"])
+@pytest.mark.parametrize(
+    "register,value,method,address,encoded",
+    [
+        ("coil_enable_condenser_pump_continuous_operation",
+         True, "write_single_coil", 59, True),
+        ("coil_allow_current_limiter_external_additional_heater",
+         False, "write_single_coil", 60, False),
+        ("coil_allow_current_limiter_secondary_heat_pump_units",
+         True, "write_single_coil", 61, True),
+        ("holding_outdoor_temperature_source",
+         1, "write_single_register", 117, 1),
+        ("holding_bms_outdoor_temperature",
+         -12.5, "write_single_register", 118, 65536 - 1250),
+        ("holding_maximum_phase_current",
+         32, "write_single_register", 119, 32),
+        ("holding_compressor_current_hysteresis",
+         4, "write_single_register", 120, 4),
+        ("holding_desired_power_consumption_control_mode",
+         2, "write_single_register", 124, 2),
+        ("holding_input_power_limit_during_power_limitation",
+         75.0, "write_single_register", 125, 750),
+        ("holding_selected_mode_for_mixing_valve_1",
+         2, "write_single_register", 298, 2),
+    ],
+)
+def test_shared_register_write_encoding(
+    pump, kind, register, value, method, address, encoded
+):
+    pump._kind = kind
+
+    assert asyncio.run(pump.async_set(register, value)) is None
+
+    getattr(pump._client, method).assert_called_once_with(address, encoded)
+    pump._client.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    "register",
+    [
+        register
+        for register, regtype, *_ in SHARED_REGISTER_CASES
+        if regtype in ("dinput", "input")
+    ],
+)
+def test_shared_read_only_registers_cannot_be_written(pump, register):
+    with pytest.raises(ValueError):
+        asyncio.run(pump.async_set(register, 1))
+
+    pump._client.write_single_coil.assert_not_called()
+    pump._client.write_single_register.assert_not_called()
