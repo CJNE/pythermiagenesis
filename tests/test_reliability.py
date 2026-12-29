@@ -981,11 +981,11 @@ def test_mega_only_read_registers_cannot_be_written(pump, register):
 
 SHARED_REGISTER_CASES = [
     # Naam, type, adres, schaal, datatype, read-methode, ruwe waarde, verwacht
-    ("coil_enable_condenser_pump_continuous_operation",
+    ("coil_enable_continuous_operation_mode_for_condenser_pump",
      "coil", 59, 1, "bit", "read_coils", True, True),
-    ("coil_allow_current_limiter_external_additional_heater",
+    ("coil_allow_current_limiter_to_restrict_external_additional_heater",
      "coil", 60, 1, "bit", "read_coils", True, True),
-    ("coil_allow_current_limiter_secondary_heat_pump_units",
+    ("coil_allow_current_limiter_to_restrict_secondary_heat_pump_units",
      "coil", 61, 1, "bit", "read_coils", True, True),
     ("dinput_tap_water_top_sensor_alarm",
      "dinput", 87, 1, "bit", "read_discrete_inputs", True, True),
