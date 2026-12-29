@@ -28,7 +28,7 @@ MODEL_INVERTER = 'inverter'
 REGISTER_RANGES = {
     MODEL_MEGA: {
         REG_COIL: [[3, 28],[28, 61],[63,64]],
-        REG_DISCRETE_INPUT: [[0,4], [9, 87], [199, 254], [279, 274]],
+        REG_DISCRETE_INPUT: [[0,4], [9, 87], [199, 254], [270, 274]],
         REG_INPUT: [[0, 100], [100, 174], [311, 313], [315, 315], [319, 319], [413, 414], [422, 425]],
         REG_HOLDING: [[0, 115], [116,125], [199, 217], [239, 257], [298, 325]],
     },
@@ -38,8 +38,8 @@ REGISTER_RANGES = {
         #REG_INPUT: [[0, 50], [51, 100], [100, 174]],
         #REG_HOLDING: [[0, 29], [30, 58], [59, 87], [88, 116], [199, 217], [239, 257], [299, 305]],
         REG_COIL: [[3, 41],[59,61]],
-        REG_DISCRETE_INPUT: [[0,3], [9, 45], [46, 83], [87, 87], [199, 247],[311, 313], [315, 315], [319, 319]],
-        REG_INPUT: [[0, 174]],
+        REG_DISCRETE_INPUT: [[0,3], [9, 45], [46, 83], [87, 87], [199, 247]],
+        REG_INPUT: [[0, 174],[311, 313], [315, 315], [319, 319]],
         REG_HOLDING: [[0, 115],[116,116], [117,120], [124,125],[199, 217], [239, 257], [298, 305], [321,321]],
     }
 }
@@ -102,7 +102,7 @@ ATTR_COIL_ENABLE_CONTINUOUS_OPERATION_MODE_FOR_CONDENSOR_PUMP = "coil_enable_con
 ATTR_COIL_ALLOW_CURRENT_LIMITER_TO_RESTRICT_EXTERNAL_ADDITIONAL_HEATER = "coil_allow_current_limiter_to_restrict_external_additional_heater"
 ATTR_COIL_ALLOW_CURRENT_LIMITER_TO_RESTRICT_SECONDARY_HEAT_PUMP_UNITS = "coil_allow_current_limiter_to_restrict_secondary_heat_pump_units"
 ATTR_COIL_EXTERNAL_BRINE_PUMP_CONTROL_ENABLE_DELTA_CONTROL = "coil_external_brine_pump_control_enable_delta_control"
-ATTR_COIL_EXTERNAL_BRINE_PUMP_CONTROL_INTERMEDIATE_HEAT_EXCHANGER = "coil_External_brine_pump_control_intermediate_heat_exchanger"
+ATTR_COIL_EXTERNAL_BRINE_PUMP_CONTROL_INTERMEDIATE_HEAT_EXCHANGER = "coil_external_brine_pump_control_intermediate_heat_exchanger"
 ATTR_DINPUT_ALARM_ACTIVE_CLASS_A = "dinput_alarm_active_class_a"
 ATTR_DINPUT_ALARM_ACTIVE_CLASS_B = "dinput_alarm_active_class_b"
 ATTR_DINPUT_ALARM_ACTIVE_CLASS_C = "dinput_alarm_active_class_c"
