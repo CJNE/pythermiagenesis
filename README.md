@@ -184,7 +184,7 @@ version-driven publishing, prerelease tags and recovery from failed uploads.
 
 Thermia Modbus TCP documentation according to model:  
 MEGA <https://www.geotherma.be/wp-content/uploads/2026/02/Modbus-protocol-for-Genesis-platform-17.1-MEGA.pdf>  
-Atlas, Calibra & Diplomat Inverter <https://www.geotherma.be/wp-content/uploads/2023/11/Thermia-modbus-protocol.pdf>  
+Atlas, Calibra & Diplomat Inverter <https://www.geotherma.be/wp-content/uploads/2026/02/Modbus-protocol-for-Genesis-platform-17.1-Calibra.pdf>  
 ~~Athena <https://www.geotherma.be/wp-content/uploads/2026/02/Modbus-protocol-for-Genesis-platform-17.1-Athena.pdf>~~
 
 ## Request batching
