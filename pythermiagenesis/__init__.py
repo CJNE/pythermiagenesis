@@ -120,7 +120,8 @@ class ThermiaGenesis:  # pylint:disable=too-many-instance-attributes
                 use_registers = only_registers
             else:
                 use_registers = [
-                    name for name, meta in REGISTERS.items() if meta[self._kind]
+                    name for name, meta in REGISTERS.items()
+                    if meta[self._kind] and meta.get(KEY_DEFAULT_POLL, True)
                 ]
             # Keep chunks ordered by register type and address.
             use_registers = sorted(
