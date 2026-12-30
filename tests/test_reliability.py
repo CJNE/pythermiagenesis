@@ -652,7 +652,7 @@ def test_mega_digital_chunks_preserve_gaps(pump):
         name: False for name in registers
     }
     assert pump._client.read_discrete_inputs.call_args_list == [
-        call(3, 2), call(9, 78), call(199, 48), call(247, 1)
+        call(3, 2), call(9, 78), call(199, 1), call(247, 1)
     ]
     pump._client.close.assert_called_once_with()
 
