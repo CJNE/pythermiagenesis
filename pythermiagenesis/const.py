@@ -6,6 +6,7 @@ KEY_SCALE = 'scale'
 KEY_REG_TYPE = 'register_type'
 KEY_BITS = 'bits'
 KEY_DATATYPE = 'datatype'
+KEY_DEFAULT_POLL = 'default_poll'
 
 TYPE_BIT = 'bit'
 TYPE_INT = 'int'
