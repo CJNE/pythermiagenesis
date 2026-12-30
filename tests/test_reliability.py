@@ -25,6 +25,7 @@ from pythermiagenesis.const import (
     ATTR_INPUT_SOFTWARE_VERSION_MICRO as MICRO,
     KEY_ADDRESS,
     KEY_DATATYPE,
+    KEY_DEFAULT_POLL,
     KEY_REG_TYPE,
     REGISTER_RANGES,
     REGISTERS,
@@ -575,7 +576,10 @@ def test_default_poll_keeps_model_filtering(pump, kind, enabled):
     pump._kind = kind
     pump._client.read_coils.side_effect = lambda address, length: [enabled] * length
     data = asyncio.run(pump.async_update())
-    expected = {name for name, meta in REGISTERS.items() if meta[kind]}
+    expected = {
+        name for name, meta in REGISTERS.items()
+        if meta[kind] and meta.get(KEY_DEFAULT_POLL, True)
+    }
     if not enabled:
         expected.discard(FIXED)
     assert data.keys() == expected
@@ -726,11 +730,16 @@ def test_pool_temperature_scaling_in_shared_chunk(pump, kind):
     [], ["coil"], ["dinput"], ["input"], ["holding"], ["coil", "input"],
 ])
 @pytest.mark.parametrize("explicit", [False, True])
-def test_register_type_filter(pump, kind, register_types, explicit):
+@pytest.mark.parametrize("default_poll", [None, True, False])
+def test_register_type_filter(pump, monkeypatch, kind, register_types, explicit, default_poll):
     pump._kind = kind
     registers = [HEAT, "dinput_alarm_active_class_a", ROOM, COMFORT]
+    if default_poll is not None:
+        for name in registers:
+            monkeypatch.setitem(REGISTERS[name], KEY_DEFAULT_POLL, default_poll)
     selection = registers if explicit else [
-        name for name, meta in REGISTERS.items() if meta[kind]
+        name for name, meta in REGISTERS.items()
+        if meta[kind] and meta.get(KEY_DEFAULT_POLL, True)
     ]
     # A disabled conditional setpoint is deliberately absent from default results.
     selection = [name for name in selection if name != FIXED]
@@ -753,6 +762,22 @@ def test_register_type_filter(pump, kind, register_types, explicit):
         prerequisite = not explicit and "holding" in register_types
         if regtype not in register_types and not (regtype == "coil" and prerequisite):
             reader.assert_not_called()
+
+
+@pytest.mark.parametrize("kind", ["inverter", "mega"])
+@pytest.mark.parametrize("enabled", [False, True])
+def test_default_excluded_prerequisite_is_still_read(pump, monkeypatch, kind, enabled):
+    pump._kind = kind
+    monkeypatch.setitem(REGISTERS[ENABLE], KEY_DEFAULT_POLL, False)
+    pump._client.read_coils.side_effect = lambda a, n: [enabled] * n
+    data = asyncio.run(pump.async_update())
+    assert ENABLE not in data
+    assert (FIXED in data) == enabled
+    if enabled:
+        assert data[FIXED] == 45.0
+    assert pump._client.read_coils.call_args_list[0] == call(
+        REGISTERS[ENABLE][KEY_ADDRESS], 1
+    )
 
 
 @pytest.mark.parametrize("kind", ["inverter", "mega"])

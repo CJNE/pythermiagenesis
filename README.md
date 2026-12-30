@@ -42,6 +42,20 @@ still return `None`; successful updates return a dictionary.
   callers no longer need to access `thermia._client`. If cleanup itself fails
   while handling an operation error, it is logged without masking that error.
 
+### Default register selection
+
+Without `only_registers`, `async_update()` selects registers enabled for the model
+unless their metadata sets `KEY_DEFAULT_POLL` (`"default_poll"`) to `False`.
+An omitted flag means `True`, preserving existing defaults. No existing register
+entries are changed by the introduction of this flag.
+
+Model flags describe applicability; the default-poll flag only controls implicit
+selection. Integrations can request excluded entries through `only_registers`,
+subject to the usual register-type filter and read-error handling. New register
+entries can use `KEY_DEFAULT_POLL: False` to extend the catalog without expanding
+default polls. This does not detect firmware capabilities or prevent an address
+from being read as part of a batch or as another register's required prerequisite.
+
 ### Register-type filtering
 
 `async_update(register_types=...)` selects register types from `coil`, `dinput`,
