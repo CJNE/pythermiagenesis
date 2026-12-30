@@ -1079,11 +1079,11 @@ def test_shared_register_metadata_and_reading(
 @pytest.mark.parametrize(
     "register,value,method,address,encoded",
     [
-        ("coil_enable_condenser_pump_continuous_operation",
+        ("coil_enable_continuous_operation_mode_for_condenser_pump",
          True, "write_single_coil", 59, True),
-        ("coil_allow_current_limiter_external_additional_heater",
+        ("coil_allow_current_limiter_to_restrict_external_additional_heater",
          False, "write_single_coil", 60, False),
-        ("coil_allow_current_limiter_secondary_heat_pump_units",
+        ("coil_allow_current_limiter_to_restrict_secondary_heat_pump_units",
          True, "write_single_coil", 61, True),
         ("holding_outdoor_temperature_source",
          1, "write_single_register", 117, 1),
